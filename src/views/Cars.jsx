@@ -5,7 +5,9 @@ import { usePerms } from '../lib/perms.js';
 import { toast, confirmDialog } from '../lib/ui.jsx';
 import CarCard from './CarCard.jsx';
 
-const STATUS = [['free', 'Свободна'], ['maintenance', 'На ремонте'], ['sold', 'Продана'], ['hidden', 'Скрыта']];
+// «Продана» убрано (26.11.2026): база допускает только free / maintenance / hidden (cars_status_check) —
+// сохранение с 'sold' падало с ошибкой. Вернуть вместе с миграцией, добавляющей 'sold' в CHECK.
+const STATUS = [['free', 'Свободна'], ['maintenance', 'На ремонте'], ['hidden', 'Скрыта']];
 const TRANSMISSIONS = ['Автомат', 'Робот', 'Механика', 'Вариатор'];
 const BODY_TYPES = ['Хетчбек', 'Седан', 'Универсал', 'Минивен', 'SUV'];
 const EMPTY = {
