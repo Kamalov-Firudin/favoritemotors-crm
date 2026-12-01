@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { rentalDebt, DEBT_VIEW } from '../lib/debt.js';
+import { rentalDebt, DEBT_VIEW, countsAsDebt } from '../lib/debt.js';
 import { fmtMoney, fmtDate, clientBalance } from '../App.jsx';
 import { usePerms } from '../lib/perms.js';
 import PaymentsPanel from './PaymentsPanel.jsx';
@@ -146,9 +146,11 @@ export default function ClientCard({ client, rentals: allRentals, onClose, onCha
                     return <span style={{ color: v.color }} title={v.title}>{v.sign}{fmtMoney(value, r.currency)}</span>;
                   })()}</td>
                           <td><span className={`badge ${RENTAL_STATUS[r.status]?.[1] || 'done'}`}>{RENTAL_STATUS[r.status]?.[0] || r.status}</span></td>
-                          <td>{canWrite && counts && d !== 0 && (
-                            <button className="btn ghost sm" onClick={() => setPaymentsFor(r)}>{d > 0 ? 'Оплата' : 'Возврат'}</button>
-                          )}</td>
+                          <td>{(() => {
+                            const t = rentalDebt(r).type;
+                            if (!canWrite || !countsAsDebt(r) || (t !== 'debt' && t !== 'credit')) return null;
+                            return <button className="btn ghost sm" onClick={() => setPaymentsFor(r)}>{t === 'debt' ? 'Оплата' : 'Возврат'}</button>;
+                          })()}</td>
                         </tr>
                       );
                     })}

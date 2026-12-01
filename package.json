@@ -4,7 +4,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "lint": "eslint .",
+    "test": "node --test tests/cash.test.mjs tests/debt.test.mjs tests/pricing.test.mjs",
+    "check": "npm run lint && npm test",
+    "build": "npm run check && vite build",
+    "build:nocheck": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -14,7 +18,12 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@vitejs/plugin-react": "^4.3.4",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.14.0",
     "vite": "^6.0.0"
   }
 }

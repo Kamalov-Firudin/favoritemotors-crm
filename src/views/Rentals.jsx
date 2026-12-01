@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { rentalDebt, DEBT_VIEW } from '../lib/debt.js';
+import { overageInfo as overageInfoP, returnAmountMinor, extendAmount } from '../lib/pricing.js';
 import { cars as carsApi, clients as clientsApi, rentals as rentalsApi, maintenance as maintenanceApi } from '../lib/api.js';
 import { fromMinor, fmtMoney, fmtDate, rentalDays, rentalDaysT } from '../App.jsx';
 import { usePerms } from '../lib/perms.js';
@@ -67,36 +68,9 @@ export default function Rentals({ mode, onChange }) {
   // ── Возврат ──
   // Сумма по факту: дни × цена/день + доплата + доплата за перепробег.
   // Перепробег = пробег − (лимит/день × дни), доплата = перепробег × цена за км.
-  const overageMinor = (r, dateStr, kmIn, retTime) => {
-    if (!r.km_limit || !r.over_km_price || r.km_out == null || !Number.isFinite(kmIn)) return 0;
-    const days = rentalDaysT(r.issued_at, r.pickup_time, dateStr || today(), retTime);
-    const allowance = r.km_limit * days;
-    const over = Math.max(0, (kmIn - r.km_out) - allowance);
-    return over * r.over_km_price;
-  };
-  const overageInfo = (r, dateStr, kmInStr, retTime) => {
-    const kmIn = parseInt(String(kmInStr ?? '').replace(/\s/g, ''), 10);
-    if (!r.km_limit || !r.over_km_price || r.km_out == null || !Number.isFinite(kmIn)) return null;
-    const days = rentalDaysT(r.issued_at, r.pickup_time, dateStr || today(), retTime);
-    const allowance = r.km_limit * days;
-    const dist = kmIn - r.km_out;
-    const over = Math.max(0, dist - allowance);
-    return { days, allowance, dist, over, charge: over * r.over_km_price };
-  };
-  const recalcAmount = (r, dateStr, kmInStr, retTime) => {
-    const kmIn = parseInt(String(kmInStr ?? '').replace(/\s/g, ''), 10);
-    const over = overageMinor(r, dateStr, Number.isFinite(kmIn) ? kmIn : NaN, retTime);
-    const actualDays = rentalDaysT(r.issued_at, r.pickup_time, dateStr || today(), retTime);
-    if (r.rental_price) {
-      const plannedDays = rentalDaysT(r.issued_at, r.pickup_time, r.due_at || dateStr || today(), r.return_time);
-      const base = plannedDays > 0 ? Math.round(r.rental_price * actualDays / plannedDays) : r.rental_price;
-      return ((base + (r.extra_fee || 0) + over) / 100).toFixed(2);
-    }
-    if (r.daily_price) {
-      return ((r.daily_price * actualDays + (r.extra_fee || 0) + over) / 100).toFixed(2);
-    }
-    return ((Number(r.amount) + over) / 100).toFixed(2);
-  };
+  // Расчёты вынесены в src/lib/pricing.js (покрыты тестами)
+  const overageInfo = (r, dateStr, kmInStr, retTime) => overageInfoP(r, dateStr || today(), kmInStr, retTime);
+  const recalcAmount = (r, dateStr, kmInStr, retTime) => (returnAmountMinor(r, dateStr || today(), kmInStr, retTime) / 100).toFixed(2);
   const openReturn = (r) => {
     const recomputed = recalcAmount(r, today(), r.km_in ?? '', r.return_time || '');
     setReturnForm({
@@ -138,22 +112,8 @@ export default function Rentals({ mode, onChange }) {
     if (r.due_at && newDue < r.due_at) {
       if (!(await confirmDialog('Новая дата раньше прежней — сократить срок?'))) return;
     }
-    // пересчёт суммы при продлении
-    let amount = r.amount;
-    let rental_price = r.rental_price;
-    if (r.rental_price && r.due_at) {
-      const oldDays = rentalDaysT(r.issued_at, r.pickup_time, r.due_at, r.return_time);
-      const newDays = rentalDaysT(r.issued_at, r.pickup_time, newDue, r.return_time);
-      if (oldDays > 0) {
-        // Цена за срок тоже меняется: она теперь за НОВЫЙ срок. Иначе при возврате
-        // пересчёт «цена × факт / план» откатывал итог к старой сумме → фантомная переплата.
-        rental_price = Math.round(r.rental_price * newDays / oldDays);
-        amount = rental_price + (r.extra_fee || 0);
-      }
-    } else if (r.daily_price) {
-      const days = rentalDaysT(r.issued_at, r.pickup_time, newDue, r.return_time);
-      amount = r.daily_price * days + (r.extra_fee || 0);
-    }
+    // пересчёт суммы при продлении (src/lib/pricing.js)
+    const { amount, rental_price } = extendAmount(r, newDue);
     try {
       await rentalsApi.update({ ...r, due_at: newDue, amount, rental_price });
     } catch (e) {

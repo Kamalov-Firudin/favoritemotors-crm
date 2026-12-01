@@ -11,6 +11,7 @@
 // распределения по дням, что monthSplit в «Финансах (как было)»: день i аренды = дата начала + i.
 // Все суммы — целые минимальные единицы (×100). Валюты никогда не складываются.
 import { countsAsDebt } from './debt.js';
+import { rentalDaysT } from './helpers.js';
 
 export const CUR_ORDER = ['USD', 'EUR', 'TRY'];
 const DAY = 86400000;
@@ -45,15 +46,7 @@ export function localToday() {
 // Дни аренды — ТАК ЖЕ, как при расчёте цены (rentalDaysT в App.jsx): начатые сутки = целый день,
 // по времени выдачи/возврата, льготный час 1 ч. Пример: 10.11 12:00 → 02.12 14:00 = 23 дня (10.11…02.12).
 // День i аренды = дата выдачи + i (i = 0 … total−1).
-const GRACE_MS = 60 * 60 * 1000;
-export function billedDays(start, startTime, end, endTime) {
-  if (!start || !end) return 0;
-  if (startTime && endTime) {
-    const ms = Date.parse(`${end}T${endTime}:00Z`) - Date.parse(`${start}T${startTime}:00Z`);
-    if (Number.isFinite(ms)) return Math.max(1, Math.ceil((ms - GRACE_MS) / DAY));
-  }
-  return Math.max(1, Math.ceil((d0(end) - d0(start)) / DAY));
-}
+export const billedDays = (start, startTime, end, endTime) => rentalDaysT(start, startTime, end, endTime);
 function rentalSpan(r) {
   const start = r.issued_at;
   const end = r.returned_at || r.due_at || start;
