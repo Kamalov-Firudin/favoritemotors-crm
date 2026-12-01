@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { payments as paymentsApi, rentals as rentalsApi, PAYMENT_KINDS, PAYMENT_KIND_LABELS } from '../lib/api.js';
+import { payments as paymentsApi, rentals as rentalsApi, cashAccounts as accountsApi, METHOD_BY_KIND, PAYMENT_KINDS, PAYMENT_KIND_LABELS } from '../lib/api.js';
 import { fmtMoney, fmtDate } from '../App.jsx';
 import { usePerms } from '../lib/perms.js';
 import { toast, confirmDialog } from '../lib/ui.jsx';
@@ -16,6 +16,17 @@ const toMinor = (s) => { const n = parseFloat(String(s ?? '').replace(',', '.'))
 export default function PaymentsPanel({ rental, onClose, onChanged, initialMode = 'pay' }) {
   const [mode, setMode] = useState(initialMode); // 'pay' | 'refund'
   const [rentalAmount, setRentalAmount] = useState(Number(rental.amount || 0)); // может уменьшиться (скидка)
+  // Кассы той же валюты, что аренда (база не даст записать в кассу другой валюты). Пусто = по умолчанию.
+  const [accounts, setAccounts] = useState([]);
+  const [accountId, setAccountId] = useState('');
+  useEffect(() => {
+    accountsApi.list().then((list) => {
+      const mine = list.filter((a) => a.currency === rental.currency && a.is_active);
+      setAccounts(mine);
+      const def = mine.find((a) => a.is_default) || mine[0];
+      if (def) setAccountId(String(def.id));
+    }).catch(() => setAccounts([])); // до миграции касс — поле просто не показывается
+  }, [rental.currency]);
   const { canWrite } = usePerms();
   const [rows, setRows] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -75,7 +86,9 @@ export default function PaymentsPanel({ rental, onClose, onChanged, initialMode 
         await rentalsApi.update({ ...rental, amount: newAmount, rental_price: rp });
         setRentalAmount(newAmount);
       }
-      await paymentsApi.add({ rental_id: rental.id, paid_at: form.paid_at, amount: amt, currency: cur, note, kind });
+      const acc = accounts.find((a) => String(a.id) === accountId);
+      await paymentsApi.add({ rental_id: rental.id, paid_at: form.paid_at, amount: amt, currency: cur, note, kind,
+        account_id: acc ? acc.id : null, method: acc ? METHOD_BY_KIND[acc.kind] : null });
       setForm({ paid_at: today(), amount: '', note: '', kind: 'rental' });
       if (mode === 'refund') setMode('pay');
       await load();
@@ -156,12 +169,21 @@ export default function PaymentsPanel({ rental, onClose, onChanged, initialMode 
                 <input value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })}
                   placeholder={mode === 'refund' ? `Сколько вернули (${cur}), без минуса${overpay > 0 ? ` · переплата ${fmtMoney(overpay, cur)}` : ''}` : `Сумма (${cur})`} />
               </div>
+              {accounts.length > 1 && (
+                <div className="amount-row" style={{ gridTemplateColumns: '150px 1fr', marginBottom: 8 }}>
+                  <span className="muted" style={{ alignSelf: 'center', fontSize: 13 }}>{mode === 'refund' ? 'Из кассы' : 'В кассу'}</span>
+                  <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                    {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  </select>
+                </div>
+              )}
               {mode === 'refund' ? (
                 <>
                   <div className="amount-row" style={{ gridTemplateColumns: '1fr', marginBottom: 8 }}>
                     <input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="Причина (необязательно): досрочный возврат, скидка…" />
                   </div>
                   <div className="hint" style={{ fontSize: 12, color: 'var(--ink-soft)' }}>
+                    Сначала оформите возврат машины — тогда сумма к возврату (переплата клиента) посчитается сама.
                     Деньги ушли клиенту из кассы в эту дату. Исходная оплата не меняется — так касса совпадает с реальными деньгами по датам.
                     Если ошиблись при приёме и отдали сдачу в тот же день — это не возврат: удалите неверный платёж и внесите правильный.
                   </div>

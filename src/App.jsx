@@ -8,7 +8,7 @@ import Cars from './views/Cars.jsx';
 import Clients from './views/Clients.jsx';
 import Rentals from './views/Rentals.jsx';
 import Calendar from './views/Calendar.jsx';
-import Finances from './views/Finances.jsx';
+import FinancesHub from './views/FinancesHub.jsx'; // Касса · История · Финансы (как было)
 import Maintenance from './views/Maintenance.jsx';
 import AuditLog from './views/AuditLog.jsx';
 import Trash from './views/Trash.jsx';
@@ -255,7 +255,7 @@ export default function App() {
           {tab === 'calendar'    && <Calendar onChange={refreshAll} />}
           {tab === 'cars'        && <Cars onChange={refreshAll} />}
           {tab === 'clients'     && <Clients />}
-          {tab === 'finances'    && <Finances />}
+          {tab === 'finances'    && <FinancesHub />}
           {tab === 'maintenance' && <Maintenance cars={cars} />}
           {tab === 'audit'       && <AuditLog />}
           {tab === 'trash'       && perms.canWrite && <Trash onChange={refreshAll} />}

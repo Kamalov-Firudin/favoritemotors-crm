@@ -1,0 +1,375 @@
+// src/views/Kassa.jsx — «Касса»: только реальные деньги по кассам (макет v6, утверждён 01.12.2026).
+// Остаток на начало = стартовый остаток кассы + все движения до начала периода → перенос между
+// месяцами считается сам. Валюты не складываются. Переводы между своими кассами не доход и не расход.
+import { useEffect, useMemo, useState, Fragment } from 'react';
+import {
+  cashAccounts as accountsApi, cashMovements as movementsApi, cashTransfers as transfersApi,
+  rentals as rentalsApi, payments as paymentsApi, cars as carsApi,
+} from '../lib/api.js';
+import { fmtMoney, fmtDate, toMinor, fromMinor } from '../lib/helpers.js';
+import {
+  CUR_ORDER, monthRange, shiftMonth, weekRange, localToday, isoAdd,
+  computeKassa, advances, receiptsByCar, expensesByCategory, debtByCar,
+} from '../lib/cash.js';
+import { usePerms } from '../lib/perms.js';
+import { toast } from '../lib/ui.jsx';
+
+const SYM = { USD: '$', EUR: '€', TRY: '₺' };
+const GREEN = '#3B6D11', RED = '#993C1D', OTHER = '#8a5a1a', NOTE = '#2f5d9e';
+const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+const monthName = (ym) => { const [y, m] = ym.split('-'); return `${MONTHS[Number(m) - 1]} ${y}`; };
+
+const cell = (v, cur, color) => (v ? <span className="mono" style={{ color, fontWeight: color ? 600 : 400 }}>{fmtMoney(v, cur)}</span> : <span style={{ color: '#c3bdb0' }}>—</span>);
+const th = { textAlign: 'right' };
+const subTd = { background: '#fbf9f4', fontSize: 12.5, color: 'var(--ink-soft)' };
+
+export default function Kassa() {
+  const { canWrite, canPurge } = usePerms();
+  const todayIso = localToday();
+  const curYm = todayIso.slice(0, 7);
+  const [per, setPer] = useState('cur'); // week | cur | prev | next | custom
+  const [custom, setCustom] = useState(monthRange(curYm));
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState(null);
+  const [open, setOpen] = useState({});          // раскрытые строки
+  const [oldMode, setOldMode] = useState('bycar'); // старые долги: bycar | sep
+  const [openingForm, setOpeningForm] = useState(null);
+  const [transferForm, setTransferForm] = useState(null);
+
+  const range = useMemo(() => {
+    if (per === 'week') return weekRange(todayIso);
+    if (per === 'prev') return monthRange(shiftMonth(curYm, -1));
+    if (per === 'next') return monthRange(shiftMonth(curYm, 1));
+    if (per === 'custom') return custom;
+    return monthRange(curYm);
+  }, [per, custom, todayIso, curYm]);
+
+  const load = async () => {
+    setErr(null);
+    try {
+      const maxTo = range.to > monthRange(shiftMonth(curYm, 1)).to ? range.to : monthRange(shiftMonth(curYm, 1)).to;
+      const [accounts, movements, rentals, payments, cars] = await Promise.all([
+        accountsApi.list(), movementsApi.until(maxTo), rentalsApi.list(), paymentsApi.listAll(), carsApi.listAll(),
+      ]);
+      setData({ accounts, movements, rentals, payments, cars });
+    } catch (e) {
+      setErr(String(e.message || e));
+    }
+  };
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toggle = (k) => setOpen((o) => ({ ...o, [k]: !o[k] }));
+
+  if (err) return <div className="card" style={{ padding: 16, color: RED }}>Не удалось загрузить кассу: {err}</div>;
+  if (!data) return <div className="muted" style={{ padding: 16 }}>Загрузка кассы…</div>;
+
+  const { accounts, movements, rentals, payments, cars } = data;
+  const { from, to } = range;
+  const curs = CUR_ORDER.filter((c) => accounts.some((a) => a.currency === c));
+  const startDate = accounts.reduce((m, a) => (!m || a.opening_date < m ? a.opening_date : m), null);
+  const unconfirmed = accounts.filter((a) => !a.opening_confirmed_at);
+  const beforeStart = startDate && to < startDate;
+
+  const kassa = computeKassa(accounts, movements, from, to);
+  const rentalsById = Object.fromEntries(rentals.map((r) => [r.id, r]));
+  const carsById = Object.fromEntries(cars.map((c) => [c.id, c]));
+  const adv = advances(rentals, payments, to);
+  const advSum = {};
+  for (const a of adv) advSum[a.currency] = (advSum[a.currency] || 0) + a.advance;
+  const carry = per === 'next' ? advances(rentals, payments, isoAdd(from, -1), from, to).filter((a) => a.next > 0) : [];
+  const byCar = receiptsByCar(movements, rentalsById, from, to);
+  const debts = debtByCar(rentals);
+  const expCats = expensesByCategory(movements, from, to);
+  const carLabel = (id) => { const c = carsById[id]; return c ? `${c.name}${c.plate ? ' · ' + c.plate.slice(-4) : ''}` : 'Без машины'; };
+
+  // Машины: все видимые + те, у кого были деньги в периоде (даже если скрыты)
+  const carIds = [...new Set([...cars.filter((c) => c.status !== 'hidden').map((c) => c.id), ...Object.values(byCar).map((c) => c.car_id).filter(Boolean)])];
+  const carRows = carIds.map((id) => ({ id, rec: byCar[id], debt: debts[id] || {} }))
+    .sort((a, b) => carLabel(a.id).localeCompare(carLabel(b.id), 'ru'));
+  const totalReceipts = {}, totalOld = {};
+  for (const c of Object.values(byCar)) {
+    for (const [cur, v] of Object.entries(c.sums)) totalReceipts[cur] = (totalReceipts[cur] || 0) + v;
+    for (const [cur, v] of Object.entries(c.oldSums)) totalOld[cur] = (totalOld[cur] || 0) + v;
+  }
+  const totalExp = {};
+  for (const c of expCats) for (const [cur, v] of Object.entries(c.sums)) totalExp[cur] = (totalExp[cur] || 0) + v;
+
+  const chips = [['week', 'Эта неделя'], ['cur', 'Этот месяц'], ['prev', 'Прошлый месяц'], ['next', 'Следующий месяц']];
+  const accName = (id) => accounts.find((a) => a.id === id)?.name || '—';
+  const movDesc = (m) => {
+    if (m.source === 'transfer_in' || m.source === 'transfer_out') return `Перевод ${m.source === 'transfer_in' ? '←' : '→'}${m.note ? ' · ' + m.note : ''}`;
+    if (m.source === 'car_expense') return `${carLabel(m.car_id)} · ${m.category || ''} · ${m.note || ''}`;
+    if (m.source === 'office_expense') return `Офис · ${m.category || ''} · ${m.note || ''}`;
+    return `№${m.rental_id} · ${carLabel(m.car_id)}${m.source === 'refund' ? ' · Возврат клиенту' : ''}${m.note ? ' · ' + m.note : ''}`;
+  };
+
+  return (
+    <div>
+      {unconfirmed.length > 0 && (
+        <div style={{ background: '#fdeee8', border: '1px solid #e8b9a6', color: '#7a2e14', borderRadius: 10, padding: '10px 14px', fontSize: 13, marginBottom: 14, display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span>⚠ Стартовые остатки на {fmtDate(startDate)} не подтверждены ({unconfirmed.map((a) => a.name).join(', ')}) — «Остаток на начало» считается от {unconfirmed.every((a) => !Number(a.opening_balance)) ? 'нуля' : 'неподтверждённых сумм'}.</span>
+          {canPurge && <button className="btn sm" onClick={() => setOpeningForm(Object.fromEntries(accounts.map((a) => [a.id, fromMinor(a.opening_balance)])))}>Ввести стартовые остатки</button>}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap', alignItems: 'center' }}>
+        {chips.map(([k, l]) => <button key={k} className={`btn sm ${per === k ? '' : 'ghost'}`} onClick={() => setPer(k)}>{l}</button>)}
+        <input type="date" value={from} onChange={(e) => { setCustom({ from: e.target.value, to }); setPer('custom'); }} style={{ fontSize: 13 }} />
+        <input type="date" value={to} onChange={(e) => { setCustom({ from, to: e.target.value }); setPer('custom'); }} style={{ fontSize: 13 }} />
+        <button className="btn ghost sm" onClick={load} title="Обновить">↻</button>
+        {canPurge && unconfirmed.length === 0 && <button className="btn ghost sm" style={{ marginLeft: 'auto' }} onClick={() => setOpeningForm(Object.fromEntries(accounts.map((a) => [a.id, fromMinor(a.opening_balance)])))}>Стартовые остатки</button>}
+      </div>
+
+      {beforeStart ? (
+        <div className="card" style={{ padding: 16, fontSize: 14 }}>
+          Касса ведётся с <b>{fmtDate(startDate)}</b>. Деньги до этой даты смотрите во вкладке <b>«Финансы (как было)»</b>.
+        </div>
+      ) : (<>
+        {from < startDate && <div className="hint" style={{ fontSize: 12.5, color: NOTE, marginBottom: 8 }}>Касса ведётся с {fmtDate(startDate)} — более ранние дни периода в кассу не входят.</div>}
+
+        {/* ── Итог по валютам ── */}
+        <div className="card" style={{ overflowX: 'auto', marginBottom: 8 }}>
+          <table>
+            <thead><tr><th style={{ background: '#fff27a' }}>{per === 'next' ? monthName(from.slice(0, 7)) + ' (ещё не начался)' : `${fmtDate(from)} – ${fmtDate(to)}`}</th>{curs.map((c) => <th key={c} style={{ ...th, background: '#fff27a' }}>{SYM[c]}</th>)}</tr></thead>
+            <tbody>
+              <tr><td className="muted">Остаток на начало</td>{curs.map((c) => <td key={c} style={th}>{cell(kassa.byCurrency[c]?.start, c)}</td>)}</tr>
+              <tr><td><b>+ Поступления</b> <span className="muted" style={{ fontSize: 12 }}>(за вычетом возвратов клиентам)</span></td>{curs.map((c) => <td key={c} style={th}>{cell(kassa.byCurrency[c]?.receipts, c, GREEN)}</td>)}</tr>
+              <tr><td><b>− Расходы</b></td>{curs.map((c) => <td key={c} style={th}>{cell(kassa.byCurrency[c]?.expenses, c, RED)}</td>)}</tr>
+              <tr style={{ background: '#fffbd6' }}><td style={{ fontSize: 17, fontWeight: 800 }}>= Остаток на конец</td>{curs.map((c) => <td key={c} style={{ ...th, fontSize: 17, fontWeight: 800 }}>{cell(kassa.byCurrency[c]?.end, c)}</td>)}</tr>
+              {adv.length > 0 && (<>
+                <tr style={{ background: '#fffbd6', cursor: 'pointer' }} onClick={() => toggle('adv')}>
+                  <td style={{ fontSize: 12.5, color: OTHER }}>&nbsp;&nbsp;{open.adv ? '▾' : '▸'} из них аванс (аренда оплачена, ещё не отработана)</td>
+                  {curs.map((c) => <td key={c} style={{ ...th, fontSize: 12.5, color: OTHER }}>{cell(advSum[c], c)}</td>)}
+                </tr>
+                {open.adv && adv.map((a) => (
+                  <tr key={a.rental.id}><td colSpan={curs.length + 1} style={subTd}>
+                    №{a.rental.id} · {carLabel(a.rental.car_id)} · {a.rental.client_name || ''} · {fmtDate(a.rental.issued_at)}–{fmtDate(a.rental.returned_at || a.rental.due_at)} · <b>{fmtMoney(a.advance, a.currency)}</b>
+                  </td></tr>
+                ))}
+              </>)}
+            </tbody>
+          </table>
+        </div>
+        <div className="hint" style={{ fontSize: 12, color: NOTE, marginBottom: 18 }}>
+          Остаток на начало = остаток на конец прошлого периода (считается сам). Переводы между своими кассами в итог не входят — общий остаток валюты от них не меняется.
+          Аванс уменьшится сам, если машину вернут раньше; возврат денег уйдёт из кассы в дату возврата.
+        </div>
+
+        {/* ── Следующий месяц: что перешло ── */}
+        {per === 'next' && (
+          <div style={{ marginBottom: 18 }}>
+            <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>Перешло из прошлого месяца (аванс)</h3>
+            {carry.length === 0 ? <div className="card muted" style={{ padding: 12 }}>Авансов, относящихся к {monthName(from.slice(0, 7))}, нет.</div> : (
+              <div className="card" style={{ overflowX: 'auto' }}><table>
+                <thead><tr><th>Аренда</th><th>Машина</th><th>Клиент</th><th>Период</th><th style={th}>Относится к {monthName(from.slice(0, 7))}</th></tr></thead>
+                <tbody>{carry.map((a) => (
+                  <tr key={a.rental.id}><td className="mono">№{a.rental.id}</td><td>{carLabel(a.rental.car_id)}</td><td>{a.rental.client_name}</td>
+                    <td className="mono">{fmtDate(a.rental.issued_at)} – {fmtDate(a.rental.returned_at || a.rental.due_at)}</td>
+                    <td style={th}>{cell(a.next, a.currency, GREEN)}</td></tr>
+                ))}</tbody>
+              </table></div>
+            )}
+          </div>
+        )}
+
+        {/* ── По кассам ── */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '0 0 8px' }}>
+          <h3 style={{ fontSize: 15, margin: 0 }}>По кассам</h3>
+          {canWrite && <button className="btn sm" onClick={() => setTransferForm({ transfer_date: todayIso, from_account_id: '', to_account_id: '', amount_from: '', amount_to: '', fx_rate: '', note: '' })}>⇄ Перевод / обмен</button>}
+        </div>
+        <div className="card" style={{ overflowX: 'auto', marginBottom: 18 }}>
+          <table>
+            <thead><tr><th>Касса</th><th style={th}>Начало</th><th style={th}>Приход</th><th style={th}>Расход</th><th style={th}>Переводы</th><th style={th}>Конец</th></tr></thead>
+            <tbody>{kassa.accounts.map((x) => {
+              const a = x.account, k = 'acc' + a.id;
+              const rows = movements.filter((m) => m.account_id === a.id && m.op_date >= from && m.op_date <= to);
+              return (
+                <Fragment key={a.id}>
+                  <tr style={{ cursor: rows.length ? 'pointer' : 'default' }} onClick={() => rows.length && toggle(k)}>
+                    <td><span className="muted">{rows.length ? (open[k] ? '▾ ' : '▸ ') : '   '}</span><b>{a.name}</b>{!a.opening_confirmed_at && <span title="Стартовый остаток не подтверждён" style={{ color: RED }}> *</span>}</td>
+                    <td style={th}>{cell(x.start, a.currency)}</td>
+                    <td style={th}>{cell(x.receipts, a.currency, GREEN)}</td>
+                    <td style={th}>{cell(x.expenses, a.currency, RED)}</td>
+                    <td style={th}>{x.transfers ? cell(x.transfers, a.currency, x.transfers > 0 ? GREEN : RED) : cell(0, a.currency)}</td>
+                    <td style={th}><b>{fmtMoney(x.end, a.currency)}</b></td>
+                  </tr>
+                  {open[k] && rows.map((m) => (
+                    <tr key={m.source + m.source_id}><td colSpan={5} style={subTd}>{fmtDate(m.op_date)} · {movDesc(m)}</td>
+                      <td style={{ ...subTd, ...th }}>{cell(m.amount, m.currency, m.amount < 0 ? RED : GREEN)}</td></tr>
+                  ))}
+                </Fragment>
+              );
+            })}</tbody>
+          </table>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(440px, 100%), 1fr))', gap: 14, alignItems: 'start' }}>
+          {/* ── Поступления по машинам ── */}
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '0 0 8px' }}>
+              <h3 style={{ fontSize: 15, margin: 0 }}>Поступления по машинам</h3>
+              <div style={{ display: 'flex', gap: 4 }} title="Оплата долга за аренду, закончившуюся до начала периода">
+                <button className={`btn sm ${oldMode === 'bycar' ? '' : 'ghost'}`} onClick={() => setOldMode('bycar')}>Старые долги: по машинам</button>
+                <button className={`btn sm ${oldMode === 'sep' ? '' : 'ghost'}`} onClick={() => setOldMode('sep')}>отдельной строкой</button>
+              </div>
+            </div>
+            <div className="card" style={{ overflowX: 'auto' }}>
+              <table>
+                <thead><tr><th>Машина</th>{curs.map((c) => <th key={c} style={th}>{SYM[c]}</th>)}<th style={th}>Долг сейчас</th></tr></thead>
+                <tbody>
+                  {carRows.map(({ id, rec, debt }) => {
+                    const rows = (rec?.rows || []).filter((m) => oldMode === 'bycar' || !m.oldDebt);
+                    const sums = {};
+                    for (const m of rows) sums[m.currency] = (sums[m.currency] || 0) + Number(m.amount);
+                    const k = 'car' + id;
+                    return (
+                      <Fragment key={id}>
+                        <tr style={{ cursor: rows.length ? 'pointer' : 'default' }} onClick={() => rows.length && toggle(k)}>
+                          <td><span className="muted">{rows.length ? (open[k] ? '▾ ' : '▸ ') : '   '}</span><b>{carLabel(id)}</b></td>
+                          {curs.map((c) => <td key={c} style={th}>{cell(sums[c], c, GREEN)}</td>)}
+                          <td style={th}>{Object.keys(debt).length ? Object.entries(debt).map(([c, v]) => <div key={c} className="mono" style={{ color: RED, fontWeight: 600 }}>{fmtMoney(v, c)}</div>) : cell(0)}</td>
+                        </tr>
+                        {open[k] && rows.map((m) => (
+                          <tr key={m.source + m.source_id}>
+                            <td style={subTd}>&nbsp;&nbsp;&nbsp;{fmtDate(m.op_date)} · №{m.rental_id}
+                              {m.oldDebt && <span style={{ color: NOTE, fontWeight: 600 }}> · оплата долга за аренду {fmtDate(m.rental?.issued_at)}–{fmtDate(m.rental?.returned_at || m.rental?.due_at)}</span>}
+                              {m.source === 'refund' && <span style={{ color: RED, fontWeight: 600 }}> · Возврат клиенту</span>}
+                              {m.kind && m.kind !== 'rental' && <span style={{ color: OTHER, fontWeight: 600 }}> · {m.kind === 'damage' ? 'Повреждение' : m.kind === 'fine' ? 'Штраф' : 'Прочее'}</span>}
+                              {m.account_id && accounts.find((a) => a.id === m.account_id)?.kind !== 'cash' && <span className="muted"> · {accName(m.account_id)}</span>}
+                              {m.note ? <span className="muted"> · {m.note}</span> : null}
+                            </td>
+                            {curs.map((c) => <td key={c} style={{ ...subTd, ...th }}>{c === m.currency ? cell(m.amount, c, m.amount < 0 ? RED : undefined) : ''}</td>)}
+                            <td style={subTd}></td>
+                          </tr>
+                        ))}
+                      </Fragment>
+                    );
+                  })}
+                  {oldMode === 'sep' && Object.keys(totalOld).length > 0 && (
+                    <tr><td><b style={{ color: NOTE }}>Оплата старых долгов</b></td>{curs.map((c) => <td key={c} style={th}>{cell(totalOld[c], c, GREEN)}</td>)}<td></td></tr>
+                  )}
+                  <tr style={{ background: 'var(--paper)', fontWeight: 800 }}><td>Итого поступления <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>(возвраты вычтены)</span></td>{curs.map((c) => <td key={c} style={th}>{cell(totalReceipts[c], c)}</td>)}<td></td></tr>
+                  {Object.keys(totalOld).length > 0 && (
+                    <tr><td className="muted" style={{ fontSize: 12.5 }}>из них оплата старых долгов</td>{curs.map((c) => <td key={c} style={th}>{cell(totalOld[c], c, NOTE)}</td>)}<td></td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* ── Расходы по статьям ── */}
+          <div>
+            <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>Расходы по статьям</h3>
+            <div className="card" style={{ overflowX: 'auto' }}>
+              <table>
+                <thead><tr><th>Статья</th>{curs.map((c) => <th key={c} style={th}>{SYM[c]}</th>)}</tr></thead>
+                <tbody>
+                  {expCats.length === 0 && <tr><td colSpan={curs.length + 1} className="muted">Расходов за период нет</td></tr>}
+                  {expCats.map((c) => (
+                    <Fragment key={c.key}>
+                      <tr style={{ cursor: 'pointer' }} onClick={() => toggle('exp' + c.key)}>
+                        <td><span className="muted">{open['exp' + c.key] ? '▾ ' : '▸ '}</span>{c.key}</td>
+                        {curs.map((cur) => <td key={cur} style={th}>{cell(c.sums[cur], cur, RED)}</td>)}
+                      </tr>
+                      {open['exp' + c.key] && c.rows.map((m) => (
+                        <tr key={m.source + m.source_id}><td style={subTd}>&nbsp;&nbsp;&nbsp;{fmtDate(m.op_date)} · {m.source === 'car_expense' ? carLabel(m.car_id) + ' · ' : ''}{m.note || ''} <span className="muted">· {accName(m.account_id)}</span></td>
+                          {curs.map((cur) => <td key={cur} style={{ ...subTd, ...th }}>{cur === m.currency ? cell(-m.amount, cur) : ''}</td>)}</tr>
+                      ))}
+                    </Fragment>
+                  ))}
+                  <tr style={{ background: 'var(--paper)', fontWeight: 800 }}><td>Итого расходы</td>{curs.map((c) => <td key={c} style={th}>{cell(totalExp[c], c)}</td>)}</tr>
+                </tbody>
+              </table>
+            </div>
+            <div className="hint" style={{ fontSize: 12, color: 'var(--ink-soft)', marginTop: 6 }}>Расходы вносятся там же, где раньше: вкладка «Финансы (как было)» → «Месяц», внизу. Новое поле — «Касса».</div>
+          </div>
+        </div>
+      </>)}
+
+      {openingForm && <OpeningModal accounts={accounts} form={openingForm} setForm={setOpeningForm} onDone={() => { setOpeningForm(null); load(); }} />}
+      {transferForm && <TransferModal accounts={accounts} form={transferForm} setForm={setTransferForm} onDone={() => { setTransferForm(null); load(); }} />}
+    </div>
+  );
+}
+
+// ── Стартовые остатки (только админ) ──────────────────────────────────────────
+function OpeningModal({ accounts, form, setForm, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      for (const a of accounts) await accountsApi.setOpening({ id: a.id, opening_balance: toMinor(form[a.id]) });
+      toast('Стартовые остатки сохранены', 'success');
+      onDone();
+    } catch (e) { toast(String(e.message || e), 'error'); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="overlay"><div className="modal" style={{ maxWidth: 460 }}>
+      <div className="modal-head"><h3>Стартовые остатки касс</h3><button className="x" onClick={() => setForm(null)}>×</button></div>
+      <div className="modal-body">
+        <div className="field full" style={{ gridColumn: '1 / -1', fontSize: 12.5, color: 'var(--ink-soft)' }}>
+          Сколько денег было в каждой кассе <b>на утро {fmtDate(accounts[0]?.opening_date)}</b>, по пересчёту — до платежей этого дня. Чужие залоги считаются вместе с наличными.
+        </div>
+        {accounts.map((a) => (
+          <div key={a.id} className="field">
+            <label>{a.name}</label>
+            <div className="amount-row"><input value={form[a.id] ?? ''} onChange={(e) => setForm({ ...form, [a.id]: e.target.value })} placeholder="0.00" /><span className="muted" style={{ alignSelf: 'center' }}>{SYM[a.currency]}</span></div>
+          </div>
+        ))}
+      </div>
+      <div className="modal-foot"><button className="btn ghost" onClick={() => setForm(null)}>Отмена</button><button className="btn" disabled={busy} onClick={save}>Сохранить и подтвердить</button></div>
+    </div></div>
+  );
+}
+
+// ── Перевод между кассами / обмен валюты ─────────────────────────────────────
+function TransferModal({ accounts, form, setForm, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const fromAcc = accounts.find((a) => String(a.id) === String(form.from_account_id));
+  const toAcc = accounts.find((a) => String(a.id) === String(form.to_account_id));
+  const exchange = fromAcc && toAcc && fromAcc.currency !== toAcc.currency;
+  const set = (k) => (e) => {
+    const next = { ...form, [k]: e.target.value };
+    if (!exchange && k === 'amount_from') next.amount_to = e.target.value;
+    if (exchange && (k === 'amount_from' || k === 'amount_to')) {
+      const f = parseFloat(String(next.amount_from).replace(',', '.')), t = parseFloat(String(next.amount_to).replace(',', '.'));
+      if (f > 0 && t > 0) next.fx_rate = (t / f).toFixed(4);
+    }
+    setForm(next);
+  };
+  const save = async () => {
+    if (!fromAcc || !toAcc) return toast('Выберите обе кассы');
+    if (fromAcc.id === toAcc.id) return toast('Кассы должны быть разными');
+    const amount_from = toMinor(form.amount_from), amount_to = exchange ? toMinor(form.amount_to) : amount_from;
+    if (amount_from <= 0 || amount_to <= 0) return toast('Укажите сумму');
+    setBusy(true);
+    try {
+      await transfersApi.create({
+        transfer_date: form.transfer_date, from_account_id: fromAcc.id, to_account_id: toAcc.id,
+        amount_from, amount_to, fx_rate: exchange ? Number(form.fx_rate) || null : null, note: form.note.trim() || null,
+      });
+      toast(exchange ? 'Обмен записан' : 'Перевод записан', 'success');
+      onDone();
+    } catch (e) { toast(String(e.message || e), 'error'); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="overlay"><div className="modal" style={{ maxWidth: 480 }}>
+      <div className="modal-head"><h3>{exchange ? 'Обмен валюты' : 'Перевод между кассами'}</h3><button className="x" onClick={() => setForm(null)}>×</button></div>
+      <div className="modal-body">
+        <div className="field"><label>Дата</label><input type="date" value={form.transfer_date} onChange={set('transfer_date')} /></div>
+        <div className="field"><label>Из кассы</label><select value={form.from_account_id} onChange={set('from_account_id')}><option value="">—</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
+        <div className="field"><label>В кассу</label><select value={form.to_account_id} onChange={set('to_account_id')}><option value="">—</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
+        <div className="field"><label>{exchange ? `Отдал (${SYM[fromAcc.currency]})` : 'Сумма'}</label><input value={form.amount_from} onChange={set('amount_from')} placeholder="0.00" /></div>
+        {exchange && (<>
+          <div className="field"><label>Получил ({SYM[toAcc.currency]})</label><input value={form.amount_to} onChange={set('amount_to')} placeholder="0.00" /></div>
+          <div className="field"><label>Курс</label><input value={form.fx_rate} onChange={set('fx_rate')} placeholder="считается сам" /></div>
+        </>)}
+        <div className="field full"><label>Заметка</label><input value={form.note} onChange={set('note')} placeholder="сдал наличные в банк, обмен в обменнике…" /></div>
+        <div className="field full" style={{ gridColumn: '1 / -1', fontSize: 12, color: 'var(--ink-soft)' }}>Перевод — не доход и не расход: из одной кассы ушло, в другую пришло.</div>
+      </div>
+      <div className="modal-foot"><button className="btn ghost" onClick={() => setForm(null)}>Отмена</button><button className="btn" disabled={busy} onClick={save}>Записать</button></div>
+    </div></div>
+  );
+}

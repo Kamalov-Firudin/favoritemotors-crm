@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { cars as carsApi, rentals as rentalsApi, carExpenses, officeExpenses, payments as paymentsApi, CAR_EXPENSE_CATS, OFFICE_EXPENSE_CATS, PAYMENT_KIND_LABELS } from '../lib/api.js';
+import { cars as carsApi, rentals as rentalsApi, carExpenses, officeExpenses, payments as paymentsApi, cashAccounts as accountsApi, METHOD_BY_KIND, CAR_EXPENSE_CATS, OFFICE_EXPENSE_CATS, PAYMENT_KIND_LABELS } from '../lib/api.js';
 import { CURRENCIES, toMinor, fromMinor, fmtMoney, fmtDate, rentalDaysT } from '../App.jsx';
 import * as XLSX from 'xlsx';
 import { toast, confirmDialog } from '../lib/ui.jsx';
@@ -114,6 +114,14 @@ export default function Finances() {
   const [payments, setPayments] = useState([]);
   const [cats, setCats] = useState({ car: [], office: [] });
   const [carForm, setCarForm] = useState(null);
+  // Кассы (миграция 01.12.2026): у расхода выбирается касса своей валюты; пусто = наличные по умолчанию.
+  const [cashAccs, setCashAccs] = useState([]);
+  useEffect(() => { accountsApi.list().then(setCashAccs).catch(() => setCashAccs([])); }, []);
+  const withAccount = (form) => {
+    const acc = cashAccs.find((a) => String(a.id) === String(form.account_id || ''));
+    if (acc && acc.currency !== form.currency) throw new Error(`Касса «${acc.name}» в другой валюте — выберите кассу в ${form.currency}`);
+    return { account_id: acc ? acc.id : null, method: acc ? METHOD_BY_KIND[acc.kind] : null };
+  };
   const [offForm, setOffForm] = useState(null);
   const [filterCar, setFilterCar] = useState('');
   const [showCarry, setShowCarry] = useState(false);
@@ -250,7 +258,8 @@ export default function Finances() {
   const saveCarExp = async () => {
     if (!carForm.description.trim()) return toast('Укажите описание');
     if (!carForm.car_id) return toast('Выберите машину');
-    const payload = { ...carForm, amount: toMinor(carForm.amount) };
+    let acc; try { acc = withAccount(carForm); } catch (e) { return toast(e.message); }
+    const payload = { ...carForm, amount: toMinor(carForm.amount), ...acc };
     if (carForm.id) await carExpenses.update(payload);
     else await carExpenses.create(payload);
     setCarForm(null); await load();
@@ -258,7 +267,8 @@ export default function Finances() {
 
   const saveOffExp = async () => {
     if (!offForm.description.trim()) return toast('Укажите описание');
-    const payload = { ...offForm, amount: toMinor(offForm.amount) };
+    let acc; try { acc = withAccount(offForm); } catch (e) { return toast(e.message); }
+    const payload = { ...offForm, amount: toMinor(offForm.amount), ...acc };
     if (offForm.id) await officeExpenses.update(payload);
     else await officeExpenses.create(payload);
     setOffForm(null); await load();
@@ -736,6 +746,15 @@ export default function Finances() {
                   </select>
                 </div>
               </div>
+              {cashAccs.length > 0 && (
+                <div className="field">
+                  <label>Касса</label>
+                  <select value={carForm.account_id || ''} onChange={setF(setCarForm, carForm)('account_id')}>
+                    <option value="">Наличные (по умолчанию)</option>
+                    {cashAccs.filter((a) => a.currency === carForm.currency && a.is_active && !a.is_default).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  </select>
+                </div>
+              )}
               <div className="field full"><label>Заметка</label><input value={carForm.note || ''} onChange={setF(setCarForm, carForm)('note')} /></div>
             </div>
             <div className="modal-foot"><button className="btn ghost" onClick={() => setCarForm(null)}>Отмена</button><button className="btn" onClick={saveCarExp}>Сохранить</button></div>
@@ -765,6 +784,15 @@ export default function Finances() {
                   </select>
                 </div>
               </div>
+              {cashAccs.length > 0 && (
+                <div className="field">
+                  <label>Касса</label>
+                  <select value={offForm.account_id || ''} onChange={setF(setOffForm, offForm)('account_id')}>
+                    <option value="">Наличные (по умолчанию)</option>
+                    {cashAccs.filter((a) => a.currency === offForm.currency && a.is_active && !a.is_default).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  </select>
+                </div>
+              )}
               <div className="field full"><label>Заметка</label><input value={offForm.note || ''} onChange={setF(setOffForm, offForm)('note')} /></div>
             </div>
             <div className="modal-foot"><button className="btn ghost" onClick={() => setOffForm(null)}>Отмена</button><button className="btn" onClick={saveOffExp}>Сохранить</button></div>

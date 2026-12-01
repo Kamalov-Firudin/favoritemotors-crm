@@ -309,11 +309,12 @@ export const payments = {
 
   // добавить платёж → пишем в журнал и синхронно поднимаем кэш rentals.paid
   // kind: rental (по умолчанию) | damage | fine | other. Неарендные в долг не идут.
-  add: async ({ rental_id, paid_at, amount, currency, note, kind }) => {
+  // account_id / method — касса и способ (миграция «Кассы» 01.12.2026). Пусто = касса по умолчанию своей валюты.
+  add: async ({ rental_id, paid_at, amount, currency, note, kind, account_id, method }) => {
     const amt = Number(amount) || 0;
     const k = PAYMENT_KINDS.includes(kind) ? kind : 'rental';
     const { data, error } = await supabase.from('payments')
-      .insert({ rental_id, paid_at, amount: amt, currency, note: note || null, kind: k })
+      .insert({ rental_id, paid_at, amount: amt, currency, note: note || null, kind: k, account_id: account_id || null, method: method || null })
       .select().single();
     if (error) throw new Error(error.message);
     const total = await recalcRentalPaid(rental_id);
@@ -415,6 +416,40 @@ export const officeExpenses = {
   purge: async (id) => {
     await q(supabase.from('office_expenses').delete().eq('id', id));
     await audit('delete', 'office_expenses', id, `Удалён расход офиса НАВСЕГДА #${id}`);
+  },
+};
+
+// ─── Касса (миграция 01.12.2026) ──────────────────────────────────────────
+// Кассы: Наличные $/€/₺, Банк ₺. Стартовые остатки меняет только админ (RLS).
+export const METHOD_BY_KIND = { cash: 'cash', bank: 'transfer', card: 'card', other: null };
+export const cashAccounts = {
+  list: () => q(supabase.from('cash_accounts').select('*').is('deleted_at', null).order('sort_order').order('id')),
+  // Стартовый остаток после пересчёта денег: фиксируем сумму, когда и кем сверено.
+  setOpening: async ({ id, opening_balance, opening_date }) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    const patch = { opening_balance, opening_confirmed_at: nowIso(), opening_confirmed_by: user?.email || null };
+    if (opening_date) patch.opening_date = opening_date;
+    const rows = await q(supabase.from('cash_accounts').update(patch).eq('id', id).select());
+    const data = rows?.[0];
+    if (!data) throw new Error('Не сохранено: менять стартовые остатки может только администратор.');
+    await audit('update', 'cash_accounts', id, `Стартовый остаток «${data.name}»: ${(opening_balance / 100).toFixed(2)} ${data.currency} на ${data.opening_date}`);
+    return data;
+  },
+};
+// Все движения денег по кассам (представление v_cash_movements). До старта кассы и из корзины — не входят.
+export const cashMovements = {
+  until: (to) => fetchAll(() => supabase.from('v_cash_movements').select('*').lte('op_date', to)
+    .order('op_date').order('source').order('source_id')),
+};
+export const cashTransfers = {
+  create: async (t) => {
+    const data = await q(supabase.from('cash_transfers').insert(t).select().single());
+    await audit('create', 'cash_transfers', data.id, `Перевод между кассами ${t.transfer_date}: ${(t.amount_from / 100).toFixed(2)} → ${(t.amount_to / 100).toFixed(2)}${t.fx_rate ? ` по курсу ${t.fx_rate}` : ''}`);
+    return data;
+  },
+  remove: async (id) => {
+    await q(supabase.from('cash_transfers').update({ deleted_at: nowIso() }).eq('id', id));
+    await audit('delete', 'cash_transfers', id, `Перевод между кассами скрыт #${id}`);
   },
 };
 
