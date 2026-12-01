@@ -95,6 +95,19 @@ const isExpense = (m) => m.source === 'car_expense' || m.source === 'office_expe
 const isReceipt = (m) => m.source === 'payment' || m.source === 'refund';
 
 // accounts: cash_accounts; movements: v_cash_movements с op_date <= to (все до конца периода).
+// Поступления «по дням» (решение владельца 01.12.2026): полученные деньги за аренду делятся по дням аренды.
+//   аванс на дату T = оплачено (≤T, не больше суммы аренды) − заработано по дням до T включительно
+//   advStart — аванс на день перед периодом (деньги уже в остатке на начало, но относятся к этому и следующим месяцам)
+//   advEnd   — аванс на конец периода (получено заранее за следующие месяцы)
+//   Поступления за период по дням = получено в периоде − advEnd + advStart
+//   Остаток на начало (без авансов) = остаток кассы − advStart  →  начало + по дням + заранее − расходы = конец (= сейф)
+export function advanceTotals(rentals, payments, from, to) {
+  const sum = (list) => { const o = {}; for (const a of list) o[a.currency] = (o[a.currency] || 0) + a.advance; return o; };
+  const startList = advances(rentals, payments, isoAdd(from, -1), from, to);
+  const endList = advances(rentals, payments, to);
+  return { advStart: sum(startList), advEnd: sum(endList), startList, endList };
+}
+
 export function computeKassa(accounts, movements, from, to) {
   const acc = {};
   for (const a of accounts) {

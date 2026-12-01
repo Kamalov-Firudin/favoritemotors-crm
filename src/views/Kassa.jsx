@@ -9,7 +9,7 @@ import {
 import { fmtMoney, fmtDate, toMinor, fromMinor } from '../lib/helpers.js';
 import {
   CUR_ORDER, monthRange, shiftMonth, weekRange, localToday, isoAdd,
-  computeKassa, advances, receiptsByCar, expensesByCategory, debtByCar,
+  computeKassa, advances, advanceTotals, receiptsByCar, expensesByCategory, debtByCar,
 } from '../lib/cash.js';
 import { usePerms } from '../lib/perms.js';
 import { toast } from '../lib/ui.jsx';
@@ -75,10 +75,20 @@ export default function Kassa() {
   const kassa = computeKassa(accounts, movements, from, to);
   const rentalsById = Object.fromEntries(rentals.map((r) => [r.id, r]));
   const carsById = Object.fromEntries(cars.map((c) => [c.id, c]));
-  const adv = advances(rentals, payments, to);
-  const advSum = {};
-  for (const a of adv) advSum[a.currency] = (advSum[a.currency] || 0) + a.advance;
-  const carry = per === 'next' ? advances(rentals, payments, isoAdd(from, -1), from, to).filter((a) => a.next > 0) : [];
+  // Поступления по дням (решение 01.12.2026): оплата аренды делится по дням аренды между месяцами.
+  const isFuture = from > todayIso;               // период ещё не начался — показываем только оплату заранее
+  const { advStart, advEnd, endList } = advanceTotals(rentals, payments, from, to);
+  const adv = endList;                             // получено заранее за следующие месяцы (на конец периода)
+  const advSum = advEnd;
+  const carry = isFuture ? advances(rentals, payments, isoAdd(from, -1), from, to).filter((a) => a.next > 0) : [];
+  const carrySum = {};
+  for (const a of carry) carrySum[a.currency] = (carrySum[a.currency] || 0) + a.next;
+  const byDays = {}, startNoAdv = {};
+  for (const c of CUR_ORDER) {
+    const k = kassa.byCurrency[c]; if (!k) continue;
+    startNoAdv[c] = (k.start || 0) - (advStart[c] || 0);
+    byDays[c] = (k.receipts || 0) - (advEnd[c] || 0) + (advStart[c] || 0);
+  }
   const byCar = receiptsByCar(movements, rentalsById, from, to, payments);
   const debts = debtByCar(rentals);
   const expCats = expensesByCategory(movements, from, to);
@@ -130,40 +140,22 @@ export default function Kassa() {
         {from < startDate && <div className="hint" style={{ fontSize: 12.5, color: NOTE, marginBottom: 8 }}>Касса ведётся с {fmtDate(startDate)} — более ранние дни периода в кассу не входят.</div>}
 
         {/* ── Итог по валютам ── */}
-        <div className="card" style={{ overflowX: 'auto', marginBottom: 8 }}>
-          <table>
-            <thead><tr><th style={{ background: '#fff27a' }}>{per === 'next' ? monthName(from.slice(0, 7)) + ' (ещё не начался)' : `${fmtDate(from)} – ${fmtDate(to)}`}</th>{curs.map((c) => <th key={c} style={{ ...th, background: '#fff27a' }}>{SYM[c]}</th>)}</tr></thead>
-            <tbody>
-              <tr><td className="muted">Остаток на начало</td>{curs.map((c) => <td key={c} style={th}>{cell(kassa.byCurrency[c]?.start, c)}</td>)}</tr>
-              <tr><td><b>+ Поступления</b> <span className="muted" style={{ fontSize: 12 }}>(за вычетом возвратов клиентам)</span></td>{curs.map((c) => <td key={c} style={th}>{cell(kassa.byCurrency[c]?.receipts, c, GREEN)}</td>)}</tr>
-              <tr><td><b>− Расходы</b></td>{curs.map((c) => <td key={c} style={th}>{cell(kassa.byCurrency[c]?.expenses, c, RED)}</td>)}</tr>
-              <tr style={{ background: '#fffbd6' }}><td style={{ fontSize: 17, fontWeight: 800 }}>= Остаток на конец</td>{curs.map((c) => <td key={c} style={{ ...th, fontSize: 17, fontWeight: 800 }}>{cell(kassa.byCurrency[c]?.end, c)}</td>)}</tr>
-              {adv.length > 0 && (<>
-                <tr style={{ background: '#fffbd6', cursor: 'pointer' }} onClick={() => toggle('adv')}>
-                  <td style={{ fontSize: 12.5, color: OTHER }}>&nbsp;&nbsp;{open.adv ? '▾' : '▸'} из них аванс (аренда оплачена, ещё не отработана)</td>
-                  {curs.map((c) => <td key={c} style={{ ...th, fontSize: 12.5, color: OTHER }}>{cell(advSum[c], c)}</td>)}
-                </tr>
-                {open.adv && adv.map((a) => (
-                  <tr key={a.rental.id}><td colSpan={curs.length + 1} style={subTd}>
-                    №{a.rental.id} · {carLabel(a.rental.car_id)} · {a.rental.client_name || ''} · {fmtDate(a.rental.issued_at)}–{fmtDate(a.rental.returned_at || a.rental.due_at)} · <b>{fmtMoney(a.advance, a.currency)}</b>
-                  </td></tr>
-                ))}
-              </>)}
-            </tbody>
-          </table>
-        </div>
-        <div className="hint" style={{ fontSize: 12, color: NOTE, marginBottom: 18 }}>
-          Остаток на начало = остаток на конец прошлого периода (считается сам). Переводы между своими кассами в итог не входят — общий остаток валюты от них не меняется.
-          Аванс уменьшится сам, если машину вернут раньше; возврат денег уйдёт из кассы в дату возврата.
-        </div>
-
-        {/* ── Следующий месяц: что перешло ── */}
-        {per === 'next' && (
+        {isFuture ? (<>
+          <div className="card" style={{ overflowX: 'auto', marginBottom: 8 }}>
+            <table>
+              <thead><tr><th style={{ background: '#fff27a' }}>{monthName(from.slice(0, 7))} (ещё не начался)</th>{curs.map((c) => <th key={c} style={{ ...th, background: '#fff27a' }}>{SYM[c]}</th>)}</tr></thead>
+              <tbody>
+                <tr style={{ background: '#fffbd6' }}><td style={{ fontSize: 16, fontWeight: 800 }}>Поступления за {monthName(from.slice(0, 7))} <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>(оплачено заранее, по дням)</span></td>{curs.map((c) => <td key={c} style={{ ...th, fontSize: 16, fontWeight: 800 }}>{cell(carrySum[c], c, GREEN)}</td>)}</tr>
+              </tbody>
+            </table>
+          </div>
+          <div className="hint" style={{ fontSize: 12, color: NOTE, marginBottom: 12 }}>
+            Перенос остатка кассы появится {fmtDate(from)} — когда месяц начнётся. Здесь только та часть уже полученных оплат, которая приходится на дни этого месяца.
+          </div>
           <div style={{ marginBottom: 18 }}>
-            <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>Перешло из прошлого месяца (аванс)</h3>
-            {carry.length === 0 ? <div className="card muted" style={{ padding: 12 }}>Авансов, относящихся к {monthName(from.slice(0, 7))}, нет.</div> : (
+            {carry.length === 0 ? <div className="card muted" style={{ padding: 12 }}>Оплат за {monthName(from.slice(0, 7))} заранее нет.</div> : (
               <div className="card" style={{ overflowX: 'auto' }}><table>
-                <thead><tr><th>Аренда</th><th>Машина</th><th>Клиент</th><th>Период</th><th style={th}>Относится к {monthName(from.slice(0, 7))}</th></tr></thead>
+                <thead><tr><th>Аренда</th><th>Машина</th><th>Клиент</th><th>Период</th><th style={th}>За {monthName(from.slice(0, 7))}</th></tr></thead>
                 <tbody>{carry.map((a) => (
                   <tr key={a.rental.id}><td className="mono">№{a.rental.id}</td><td>{carLabel(a.rental.car_id)}</td><td>{a.rental.client_name}</td>
                     <td className="mono">{fmtDate(a.rental.issued_at)} – {fmtDate(a.rental.returned_at || a.rental.due_at)}</td>
@@ -172,8 +164,34 @@ export default function Kassa() {
               </table></div>
             )}
           </div>
-        )}
+        </>) : (<>
+        <div className="card" style={{ overflowX: 'auto', marginBottom: 8 }}>
+          <table>
+            <thead><tr><th style={{ background: '#fff27a' }}>{`${fmtDate(from)} – ${fmtDate(to)}`}</th>{curs.map((c) => <th key={c} style={{ ...th, background: '#fff27a' }}>{SYM[c]}</th>)}</tr></thead>
+            <tbody>
+              <tr><td className="muted">Остаток на начало <span style={{ fontSize: 12 }}>(без оплат за дни этого и следующих месяцев)</span></td>{curs.map((c) => <td key={c} style={th}>{cell(startNoAdv[c], c)}</td>)}</tr>
+              <tr><td><b>+ Поступления за период</b> <span className="muted" style={{ fontSize: 12 }}>(по дням аренды, за вычетом возвратов)</span></td>{curs.map((c) => <td key={c} style={th}>{cell(byDays[c], c, GREEN)}</td>)}</tr>
+              <tr style={{ cursor: adv.length ? 'pointer' : 'default' }} onClick={() => adv.length && toggle('adv')}>
+                <td><b>+ Получено заранее</b> <span className="muted" style={{ fontSize: 12 }}>(за следующие месяцы){adv.length ? (open.adv ? ' ▾' : ' ▸') : ''}</span></td>
+                {curs.map((c) => <td key={c} style={th}>{cell(advSum[c], c, OTHER)}</td>)}
+              </tr>
+              {open.adv && adv.map((a) => (
+                <tr key={a.rental.id}><td colSpan={curs.length + 1} style={subTd}>
+                  №{a.rental.id} · {carLabel(a.rental.car_id)} · {a.rental.client_name || ''} · {fmtDate(a.rental.issued_at)}–{fmtDate(a.rental.returned_at || a.rental.due_at)} · <b>{fmtMoney(a.advance, a.currency)}</b>
+                </td></tr>
+              ))}
+              <tr><td><b>− Расходы</b></td>{curs.map((c) => <td key={c} style={th}>{cell(kassa.byCurrency[c]?.expenses, c, RED)}</td>)}</tr>
+              <tr style={{ background: '#fffbd6' }}><td style={{ fontSize: 17, fontWeight: 800 }}>= Остаток на конец <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>(деньги в кассе)</span></td>{curs.map((c) => <td key={c} style={{ ...th, fontSize: 17, fontWeight: 800 }}>{cell(kassa.byCurrency[c]?.end, c)}</td>)}</tr>
+            </tbody>
+          </table>
+        </div>
+        <div className="hint" style={{ fontSize: 12, color: NOTE, marginBottom: 18 }}>
+          Оплата аренды делится по дням: часть за дни следующего месяца показана как «Получено заранее» и перейдёт в поступления того месяца.
+          Долг, оплаченный позже, идёт в месяц получения. Переводы между своими кассами в итог не входят. Остаток на конец = деньги в кассе.
+        </div>
+        </>)}
 
+        {!isFuture && (<>
         {/* ── По кассам ── */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '0 0 8px' }}>
           <h3 style={{ fontSize: 15, margin: 0 }}>По кассам</h3>
@@ -294,6 +312,7 @@ export default function Kassa() {
             <div className="hint" style={{ fontSize: 12, color: 'var(--ink-soft)', marginTop: 6 }}>Расход вносится кнопками «+ Расход машины» / «+ Расход офиса» в блоке «По кассам». Изменить или скрыть расход — во вкладке «Финансы (как было)» → «Месяц».</div>
           </div>
         </div>
+        </>)}
       </>)}
 
       {openingForm && <OpeningModal accounts={accounts} form={openingForm} setForm={setOpeningForm} onDone={() => { setOpeningForm(null); load(); }} />}
