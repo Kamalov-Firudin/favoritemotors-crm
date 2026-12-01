@@ -42,11 +42,23 @@ export function localToday() {
 }
 
 // ── Начисление по дням ───────────────────────────────────────────────────────
+// Дни аренды — ТАК ЖЕ, как при расчёте цены (rentalDaysT в App.jsx): начатые сутки = целый день,
+// по времени выдачи/возврата, льготный час 1 ч. Пример: 10.11 12:00 → 02.12 14:00 = 23 дня (10.11…02.12).
+// День i аренды = дата выдачи + i (i = 0 … total−1).
+const GRACE_MS = 60 * 60 * 1000;
+export function billedDays(start, startTime, end, endTime) {
+  if (!start || !end) return 0;
+  if (startTime && endTime) {
+    const ms = Date.parse(`${end}T${endTime}:00Z`) - Date.parse(`${start}T${startTime}:00Z`);
+    if (Number.isFinite(ms)) return Math.max(1, Math.ceil((ms - GRACE_MS) / DAY));
+  }
+  return Math.max(1, Math.ceil((d0(end) - d0(start)) / DAY));
+}
 function rentalSpan(r) {
   const start = r.issued_at;
   const end = r.returned_at || r.due_at || start;
   if (!start) return null;
-  const total = Math.round((d0(end) - d0(start)) / DAY);
+  const total = billedDays(start, r.pickup_time, end, r.return_time);
   return { start, end, total };
 }
 // Сколько из суммы аренды заработано по дату T включительно.
