@@ -9,7 +9,7 @@ import {
 import { fmtMoney, fmtDate, toMinor, fromMinor } from '../lib/helpers.js';
 import {
   CUR_ORDER, monthRange, shiftMonth, weekRange, localToday, isoAdd,
-  computeKassa, advances, advanceTotals, receiptsByCar, expensesByCategory, debtByCar,
+  computeKassa, advances, advanceTotals, addAdvanceRows, receiptsByCar, expensesByCategory, debtByCar,
 } from '../lib/cash.js';
 import { usePerms } from '../lib/perms.js';
 import { toast } from '../lib/ui.jsx';
@@ -89,7 +89,7 @@ export default function Kassa() {
     startNoAdv[c] = (k.start || 0) - (advStart[c] || 0);
     byDays[c] = (k.receipts || 0) - (advEnd[c] || 0) + (advStart[c] || 0);
   }
-  const byCar = receiptsByCar(movements, rentalsById, from, to, payments);
+  const byCar = addAdvanceRows(receiptsByCar(movements, rentalsById, from, to, payments), startList, endList, from, to);
   const debts = debtByCar(rentals);
   const expCats = expensesByCategory(movements, from, to);
   const carLabel = (id) => { const c = carsById[id]; return c ? `${c.name}${c.plate ? ' · ' + c.plate.slice(-4) : ''}` : 'Без машины'; };
@@ -267,8 +267,10 @@ export default function Kassa() {
                         </tr>
                         {open[k] && rows.map((m) => (
                           <tr key={m.source + m.source_id}>
-                            <td style={subTd}>&nbsp;&nbsp;&nbsp;{fmtDate(m.op_date)} · №{m.rental_id}
+                            <td style={subTd}>&nbsp;&nbsp;&nbsp;{m.source === 'adv_in' || m.source === 'adv_out' ? '' : fmtDate(m.op_date) + ' · '}№{m.rental_id}
                               <span className="muted"> · аренда {fmtDate(m.rental?.issued_at)}–{fmtDate(m.rental?.returned_at || m.rental?.due_at)}</span>
+                              {m.source === 'adv_in' && <span style={{ color: GREEN, fontWeight: 600 }}> · получено раньше, за дни с {fmtDate(from)}</span>}
+                              {m.source === 'adv_out' && <span style={{ color: OTHER, fontWeight: 600 }}> · перенесено на следующие месяцы (получено заранее)</span>}
                               {m.oldDebt && <span style={{ color: NOTE, fontWeight: 600 }}> · {m.oldAmount === Number(m.amount) ? 'оплата долга' : `в т.ч. долг ${fmtMoney(m.oldAmount, m.currency)}`} за дни до {fmtDate(from)}</span>}
                               {m.source === 'refund' && <span style={{ color: RED, fontWeight: 600 }}> · Возврат клиенту</span>}
                               {m.kind && m.kind !== 'rental' && <span style={{ color: OTHER, fontWeight: 600 }}> · {m.kind === 'damage' ? 'Повреждение' : m.kind === 'fine' ? 'Штраф' : 'Прочее'}</span>}
@@ -285,7 +287,7 @@ export default function Kassa() {
                   {oldMode === 'sep' && Object.keys(totalOld).length > 0 && (
                     <tr><td><b style={{ color: NOTE }}>Оплата долгов за дни до {fmtDate(from)}</b></td>{curs.map((c) => <td key={c} style={th}>{cell(totalOld[c], c, GREEN)}</td>)}<td></td></tr>
                   )}
-                  <tr style={{ background: 'var(--paper)', fontWeight: 800 }}><td>Итого поступления <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>(возвраты вычтены)</span></td>{curs.map((c) => <td key={c} style={th}>{cell(totalReceipts[c], c)}</td>)}<td></td></tr>
+                  <tr style={{ background: 'var(--paper)', fontWeight: 800 }}><td>Итого поступления за период <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>(по дням аренды, возвраты вычтены)</span></td>{curs.map((c) => <td key={c} style={th}>{cell(totalReceipts[c], c)}</td>)}<td></td></tr>
                   {Object.keys(totalOld).length > 0 && (
                     <tr><td className="muted" style={{ fontSize: 12.5 }}>из них оплата долгов за дни до {fmtDate(from)}</td>{curs.map((c) => <td key={c} style={th}>{cell(totalOld[c], c, NOTE)}</td>)}<td></td></tr>
                   )}

@@ -180,6 +180,24 @@ export function receiptsByCar(movements, rentalsById, from, to, payments = []) {
   return cars;
 }
 
+// Поступления по машинам ПО ДНЯМ: к деньгам, полученным в периоде, добавляем оплаты, полученные раньше
+// за дни периода (advStart), и вычитаем полученное заранее за следующие месяцы (advEnd).
+// Итог по машинам = строка «Поступления за период» в жёлтой таблице.
+export function addAdvanceRows(byCar, startList, endList, from, to) {
+  const push = (a, sign, source, date) => {
+    const r = a.rental;
+    const key = r.car_id ?? 'none';
+    const c = (byCar[key] ||= { car_id: r.car_id, sums: {}, oldSums: {}, rows: [] });
+    const amount = sign * a.advance;
+    c.sums[a.currency] = (c.sums[a.currency] || 0) + amount;
+    c.rows.push({ source, source_id: r.id, op_date: date, rental_id: r.id, rental: r, car_id: r.car_id, currency: a.currency, amount, oldAmount: 0, oldDebt: false, kind: 'rental' });
+  };
+  for (const a of startList) if (a.advance > 0) push(a, +1, 'adv_in', from);
+  for (const a of endList) if (a.advance > 0) push(a, -1, 'adv_out', to);
+  for (const c of Object.values(byCar)) c.rows.sort((x, y) => (x.op_date < y.op_date ? -1 : x.op_date > y.op_date ? 1 : 0));
+  return byCar;
+}
+
 export function expensesByCategory(movements, from, to) {
   const cats = {};
   for (const m of movements) {
