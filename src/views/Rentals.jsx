@@ -285,6 +285,12 @@ export default function Rentals({ mode, onChange }) {
                   <td className="mono">{fmtMoney(r.amount, r.currency)}</td>
                   <td className="mono">{(() => {
                     const d = debt(r);
+                    // Отменённая аренда долга не имеет: показываем только взятую предоплату (к возврату).
+                    if (r.status === 'cancelled') {
+                      const paid = Number(r.paid) || 0;
+                      if (paid > 0) return <span style={{ color: '#3B6D11' }} title="отменена, предоплата к возврату клиенту">+{fmtMoney(paid, r.currency)}</span>;
+                      return <span style={{ color: 'var(--ink-soft)' }}>—</span>;
+                    }
                     if (d > 0) return <span style={{ color: 'var(--warn)' }}>{fmtMoney(d, r.currency)}</span>;
                     if (d < 0) return <span style={{ color: '#3B6D11' }} title="переплата, к возврату клиенту">+{fmtMoney(-d, r.currency)}</span>;
                     return <span style={{ color: 'var(--ink-soft)' }}>—</span>;
