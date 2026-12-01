@@ -175,7 +175,7 @@ export default function Kassa() {
               </tr>
               {open.advStart && startList.map((a) => (
                 <tr key={'s' + a.rental.id}><td colSpan={curs.length + 1} style={subTd}>
-                  №{a.rental.id} · <b>{carLabel(a.rental.car_id)}</b> · {a.rental.client_name || ''} · аренда {fmtDate(a.rental.issued_at)}–{fmtDate(a.rental.returned_at || a.rental.due_at)} · оплачено до {fmtDate(from)} вперёд: <b>{fmtMoney(a.advance, a.currency)}</b>
+                  №{a.rental.id} · <b>{carLabel(a.rental.car_id)}</b> · {a.rental.client_name || ''} · аренда {fmtDate(a.rental.issued_at)}–{fmtDate(a.rental.returned_at || a.rental.due_at)} · деньги получены раньше, относятся к дням с {fmtDate(from)}: <b>{fmtMoney(a.advance, a.currency)}</b>
                   {a.next != null && a.next !== a.advance ? <> · из них за этот период {fmtMoney(a.next, a.currency)}</> : null}
                 </td></tr>
               ))}
