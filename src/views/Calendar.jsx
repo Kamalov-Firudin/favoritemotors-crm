@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { rentalDebt } from '../lib/debt.js';
 import { usePerms } from '../lib/perms.js';
 import { toast } from '../lib/ui.jsx';
 import { cars as carsApi, clients as clientsApi, rentals as rentalsApi } from '../lib/api.js';
@@ -53,7 +54,7 @@ export default function Calendar({ onChange }) {
     const si = Math.max(0, diff(start, s));
     const ei = Math.min(DAYS - 1, diff(start, e));
     if (ei < si) return null;
-    const debt = Number(r.amount) - Number(r.paid) > 0;
+    const debt = rentalDebt(r).type === 'debt'; // бронь без оплаты — не долг
     return { left: si * CW, width: (ei - si + 1) * CW - 4, debt, reserved: r.status === 'reserved' };
   };
 

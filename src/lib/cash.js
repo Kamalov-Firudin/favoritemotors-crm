@@ -10,6 +10,7 @@
 // Аванс («деньги уже в кассе, аренда ещё не отработана») считается по той же логике
 // распределения по дням, что monthSplit в «Финансах (как было)»: день i аренды = дата начала + i.
 // Все суммы — целые минимальные единицы (×100). Валюты никогда не складываются.
+import { countsAsDebt } from './debt.js';
 
 export const CUR_ORDER = ['USD', 'EUR', 'TRY'];
 const DAY = 86400000;
@@ -170,7 +171,7 @@ export function expensesByCategory(movements, from, to) {
 export function debtByCar(rentals) {
   const out = {};
   for (const r of rentals) {
-    if (r.deleted_at || (r.status !== 'active' && r.status !== 'completed')) continue;
+    if (!countsAsDebt(r)) continue; // единое правило: src/lib/debt.js
     const d = Number(r.amount || 0) - Number(r.paid || 0);
     if (d <= 0) continue;
     const c = (out[r.car_id] ||= {});

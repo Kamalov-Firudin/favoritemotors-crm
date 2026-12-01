@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { rentalDebt, DEBT_VIEW } from '../lib/debt.js';
 import { fmtMoney, fmtDate, clientBalance } from '../App.jsx';
 import { usePerms } from '../lib/perms.js';
 import PaymentsPanel from './PaymentsPanel.jsx';
@@ -131,9 +132,6 @@ export default function ClientCard({ client, rentals: allRentals, onClose, onCha
                   <thead><tr><th>№</th><th>Машина</th><th>Выдана</th><th>Возврат</th><th>Сумма</th><th>Долг</th><th>Статус</th><th></th></tr></thead>
                   <tbody>
                     {clientRentals.map((r) => {
-                      const d = Number(r.amount || 0) - Number(r.paid || 0);
-                      // Долг/переплата — только у выданных и завершённых (бронь — ещё не долг)
-                      const counts = r.status === 'active' || r.status === 'completed';
                       return (
                         <tr key={r.id}>
                           <td className="mono muted">{r.id}</td>
@@ -141,7 +139,12 @@ export default function ClientCard({ client, rentals: allRentals, onClose, onCha
                           <td className="mono">{fmtDate(r.issued_at)}</td>
                           <td className="mono muted">{r.returned_at ? fmtDate(r.returned_at) : (r.due_at ? `до ${fmtDate(r.due_at)}` : '—')}</td>
                           <td className="mono">{fmtMoney(r.amount, r.currency)}</td>
-                          <td className="mono">{!counts ? <span style={{ color: 'var(--ink-soft)' }}>—</span> : d > 0 ? <span style={{ color: 'var(--warn)' }}>{fmtMoney(d, r.currency)}</span> : d < 0 ? <span style={{ color: '#3B6D11' }}>+{fmtMoney(-d, r.currency)}</span> : <span style={{ color: 'var(--ink-soft)' }}>—</span>}</td>
+                          <td className="mono">{(() => {
+                    const { type, value } = rentalDebt(r);
+                    const v = DEBT_VIEW[type];
+                    if (!v) return <span style={{ color: 'var(--ink-soft)' }}>—</span>;
+                    return <span style={{ color: v.color }} title={v.title}>{v.sign}{fmtMoney(value, r.currency)}</span>;
+                  })()}</td>
                           <td><span className={`badge ${RENTAL_STATUS[r.status]?.[1] || 'done'}`}>{RENTAL_STATUS[r.status]?.[0] || r.status}</span></td>
                           <td>{canWrite && counts && d !== 0 && (
                             <button className="btn ghost sm" onClick={() => setPaymentsFor(r)}>{d > 0 ? 'Оплата' : 'Возврат'}</button>

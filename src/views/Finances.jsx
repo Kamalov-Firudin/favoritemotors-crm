@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { countsAsDebt } from '../lib/debt.js';
 import { cars as carsApi, rentals as rentalsApi, carExpenses, officeExpenses, payments as paymentsApi, cashAccounts as accountsApi, METHOD_BY_KIND, CAR_EXPENSE_CATS, OFFICE_EXPENSE_CATS, PAYMENT_KIND_LABELS } from '../lib/api.js';
 import { CURRENCIES, toMinor, fromMinor, fmtMoney, fmtDate, rentalDaysT } from '../App.jsx';
 import * as XLSX from 'xlsx';
@@ -166,7 +167,7 @@ export default function Finances() {
   // Долг клиентов = сколько ещё не доплачено СЕЙЧАС по всем незакрытым арендам (не только этого месяца —
   // долги тянутся через месяцы). По-клиентски: переплата клиента гасит его же долг, но не долг другого.
   // Отдельно — переплата (наш долг перед клиентом). Брони и отменённые в расчёт не идут.
-  const debtRentals = rentals.filter((r) => (r.status === 'active' || r.status === 'completed') && (!filterCar || String(r.car_id) === filterCar));
+  const debtRentals = rentals.filter((r) => countsAsDebt(r) && (!filterCar || String(r.car_id) === filterCar));
   const balByClient = {};
   for (const r of debtRentals) {
     const cur = r.currency || 'TRY';

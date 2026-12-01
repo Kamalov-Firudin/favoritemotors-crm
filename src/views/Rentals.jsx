@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { rentalDebt, DEBT_VIEW } from '../lib/debt.js';
 import { cars as carsApi, clients as clientsApi, rentals as rentalsApi, maintenance as maintenanceApi } from '../lib/api.js';
 import { fromMinor, fmtMoney, fmtDate, rentalDays, rentalDaysT } from '../App.jsx';
 import { usePerms } from '../lib/perms.js';
@@ -173,7 +174,6 @@ export default function Rentals({ mode, onChange }) {
     await rentalsApi.remove(r.id); await load(); onChange?.();
   };
 
-  const debt = (r) => Number(r.amount) - Number(r.paid);
   const overdue = (r) => r.status === 'active' && r.due_at && r.due_at < today();
 
   const numQuery = filterNum.trim().replace(/^№\s*/, '');
@@ -284,16 +284,10 @@ export default function Rentals({ mode, onChange }) {
                   })()}</td>
                   <td className="mono">{fmtMoney(r.amount, r.currency)}</td>
                   <td className="mono">{(() => {
-                    const d = debt(r);
-                    // Отменённая аренда долга не имеет: показываем только взятую предоплату (к возврату).
-                    if (r.status === 'cancelled') {
-                      const paid = Number(r.paid) || 0;
-                      if (paid > 0) return <span style={{ color: '#3B6D11' }} title="отменена, предоплата к возврату клиенту">+{fmtMoney(paid, r.currency)}</span>;
-                      return <span style={{ color: 'var(--ink-soft)' }}>—</span>;
-                    }
-                    if (d > 0) return <span style={{ color: 'var(--warn)' }}>{fmtMoney(d, r.currency)}</span>;
-                    if (d < 0) return <span style={{ color: '#3B6D11' }} title="переплата, к возврату клиенту">+{fmtMoney(-d, r.currency)}</span>;
-                    return <span style={{ color: 'var(--ink-soft)' }}>—</span>;
+                    const { type, value } = rentalDebt(r);
+                    const v = DEBT_VIEW[type];
+                    if (!v) return <span style={{ color: 'var(--ink-soft)' }}>—</span>;
+                    return <span style={{ color: v.color }} title={v.title}>{v.sign}{fmtMoney(value, r.currency)}</span>;
                   })()}</td>
                   <td>{statusBadge(r)}</td>
                   <td><div className="row-actions">

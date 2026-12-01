@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { countsAsDebt } from './lib/debt.js';
 import { supabase } from './lib/supabase.js';
 import { getStats, getNotifications, getMyProfile } from './lib/api.js';
 import { PermsContext, permsForRole } from './lib/perms.js';
@@ -48,7 +49,7 @@ export const clientBalance = (rentals, clientId, excludeId) => {
     if (r.client_id !== clientId) continue;
     // Долг — только по выданным (active) и завершённым арендам, как на экране «Финансы».
     // Бронь ещё не аренда: неоплаченная бронь — не долг. Отменённые тоже не считаются.
-    if (r.status !== 'active' && r.status !== 'completed') continue;
+    if (!countsAsDebt(r)) continue; // единое правило: src/lib/debt.js
     if (excludeId && r.id === excludeId) continue;
     const d = Number(r.amount || 0) - Number(r.paid || 0);
     byCur[r.currency] = (byCur[r.currency] || 0) + d;
