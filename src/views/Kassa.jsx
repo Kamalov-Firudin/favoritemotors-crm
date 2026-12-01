@@ -77,7 +77,7 @@ export default function Kassa() {
   const carsById = Object.fromEntries(cars.map((c) => [c.id, c]));
   // Поступления по дням (решение 01.12.2026): оплата аренды делится по дням аренды между месяцами.
   const isFuture = from > todayIso;               // период ещё не начался — показываем только оплату заранее
-  const { advStart, advEnd, endList } = advanceTotals(rentals, payments, from, to);
+  const { advStart, advEnd, endList, startList } = advanceTotals(rentals, payments, from, to);
   const adv = endList;                             // получено заранее за следующие месяцы (на конец периода)
   const advSum = advEnd;
   const carry = isFuture ? advances(rentals, payments, isoAdd(from, -1), from, to).filter((a) => a.next > 0) : [];
@@ -169,7 +169,16 @@ export default function Kassa() {
           <table>
             <thead><tr><th style={{ background: '#fff27a' }}>{`${fmtDate(from)} – ${fmtDate(to)}`}</th>{curs.map((c) => <th key={c} style={{ ...th, background: '#fff27a' }}>{SYM[c]}</th>)}</tr></thead>
             <tbody>
-              <tr><td className="muted">Остаток на начало <span style={{ fontSize: 12 }}>(без оплат за дни этого и следующих месяцев)</span></td>{curs.map((c) => <td key={c} style={th}>{cell(startNoAdv[c], c)}</td>)}</tr>
+              <tr style={{ cursor: startList.length ? 'pointer' : 'default' }} onClick={() => startList.length && toggle('advStart')}>
+                <td className="muted">Остаток на начало <span style={{ fontSize: 12 }}>(без оплат, полученных раньше за дни этого и следующих месяцев){startList.length ? (open.advStart ? ' ▾' : ' ▸ какие аренды') : ''}</span></td>
+                {curs.map((c) => <td key={c} style={th}>{cell(startNoAdv[c], c)}</td>)}
+              </tr>
+              {open.advStart && startList.map((a) => (
+                <tr key={'s' + a.rental.id}><td colSpan={curs.length + 1} style={subTd}>
+                  №{a.rental.id} · <b>{carLabel(a.rental.car_id)}</b> · {a.rental.client_name || ''} · аренда {fmtDate(a.rental.issued_at)}–{fmtDate(a.rental.returned_at || a.rental.due_at)} · оплачено до {fmtDate(from)} вперёд: <b>{fmtMoney(a.advance, a.currency)}</b>
+                  {a.next != null && a.next !== a.advance ? <> · из них за этот период {fmtMoney(a.next, a.currency)}</> : null}
+                </td></tr>
+              ))}
               <tr><td><b>+ Поступления за период</b> <span className="muted" style={{ fontSize: 12 }}>(по дням аренды, за вычетом возвратов)</span></td>{curs.map((c) => <td key={c} style={th}>{cell(byDays[c], c, GREEN)}</td>)}</tr>
               <tr style={{ cursor: adv.length ? 'pointer' : 'default' }} onClick={() => adv.length && toggle('adv')}>
                 <td><b>+ Получено заранее</b> <span className="muted" style={{ fontSize: 12 }}>(за следующие месяцы){adv.length ? (open.adv ? ' ▾' : ' ▸') : ''}</span></td>
