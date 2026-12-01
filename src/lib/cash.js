@@ -118,21 +118,39 @@ export function computeKassa(accounts, movements, from, to) {
   return { accounts: Object.values(acc), byCurrency };
 }
 
-// Поступления по машинам за период. «Старый долг» — аренда закончилась до начала периода.
-export function receiptsByCar(movements, rentalsById, from, to) {
+// Поступления по машинам за период.
+// «Оплата старого долга» — та часть платежа, которая покрывает долг, накопленный ДО начала периода:
+//   долг на начало = заработано по аренде до начала периода − оплачено до начала периода (≥ 0).
+// Так помечается и долг по завершённой аренде (май, оплачено в сентябре), и долг за прошлые месяцы
+// по аренде, которая ещё идёт (23.10–22.12, оплачено в декабре за октябрь–ноябрь).
+// payments — все живые платежи (нужны оплаты ДО начала периода, которых нет в движениях кассы).
+export function receiptsByCar(movements, rentalsById, from, to, payments = []) {
+  const prevDay = isoAdd(from, -1);
+  const paidBefore = {};
+  for (const p of payments) {
+    if ((p.kind || 'rental') !== 'rental' || p.paid_at >= from) continue;
+    paidBefore[p.rental_id] = (paidBefore[p.rental_id] || 0) + Number(p.amount || 0);
+  }
+  const oldLeft = {}; // сколько долга «до периода» ещё не покрыто платежами периода, по аренде
+  const rows = movements
+    .filter((m) => isReceipt(m) && m.op_date >= from && m.op_date <= to)
+    .sort((a, b) => (a.op_date < b.op_date ? -1 : a.op_date > b.op_date ? 1 : a.source_id - b.source_id));
   const cars = {};
-  for (const m of movements) {
-    if (!isReceipt(m) || m.op_date < from || m.op_date > to) continue;
+  for (const m of rows) {
     const r = rentalsById[m.rental_id];
-    const end = r ? (r.returned_at || r.due_at || r.issued_at) : null;
-    const oldDebt = !!(end && end < from);
+    const amt = Number(m.amount);
+    let oldAmount = 0;
+    if (r && amt > 0 && (m.kind || 'rental') === 'rental') {
+      if (!(m.rental_id in oldLeft)) oldLeft[m.rental_id] = Math.max(0, earnedThrough(r, prevDay) - (paidBefore[m.rental_id] || 0));
+      oldAmount = Math.min(amt, oldLeft[m.rental_id]);
+      oldLeft[m.rental_id] -= oldAmount;
+    }
     const key = m.car_id ?? 'none';
     const c = (cars[key] ||= { car_id: m.car_id, sums: {}, oldSums: {}, rows: [] });
-    c.sums[m.currency] = (c.sums[m.currency] || 0) + Number(m.amount);
-    if (oldDebt) c.oldSums[m.currency] = (c.oldSums[m.currency] || 0) + Number(m.amount);
-    c.rows.push({ ...m, rental: r || null, oldDebt });
+    c.sums[m.currency] = (c.sums[m.currency] || 0) + amt;
+    if (oldAmount) c.oldSums[m.currency] = (c.oldSums[m.currency] || 0) + oldAmount;
+    c.rows.push({ ...m, rental: r || null, oldAmount, oldDebt: oldAmount > 0 });
   }
-  for (const c of Object.values(cars)) c.rows.sort((a, b) => (a.op_date < b.op_date ? -1 : a.op_date > b.op_date ? 1 : 0));
   return cars;
 }
 

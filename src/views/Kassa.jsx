@@ -77,7 +77,7 @@ export default function Kassa() {
   const advSum = {};
   for (const a of adv) advSum[a.currency] = (advSum[a.currency] || 0) + a.advance;
   const carry = per === 'next' ? advances(rentals, payments, isoAdd(from, -1), from, to).filter((a) => a.next > 0) : [];
-  const byCar = receiptsByCar(movements, rentalsById, from, to);
+  const byCar = receiptsByCar(movements, rentalsById, from, to, payments);
   const debts = debtByCar(rentals);
   const expCats = expensesByCategory(movements, from, to);
   const carLabel = (id) => { const c = carsById[id]; return c ? `${c.name}${c.plate ? ' · ' + c.plate.slice(-4) : ''}` : 'Без машины'; };
@@ -208,7 +208,7 @@ export default function Kassa() {
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '0 0 8px' }}>
               <h3 style={{ fontSize: 15, margin: 0 }}>Поступления по машинам</h3>
-              <div style={{ display: 'flex', gap: 4 }} title="Оплата долга за аренду, закончившуюся до начала периода">
+              <div style={{ display: 'flex', gap: 4 }} title="Оплата долга, накопленного до начала периода (по завершённым и по ещё идущим арендам)">
                 <button className={`btn sm ${oldMode === 'bycar' ? '' : 'ghost'}`} onClick={() => setOldMode('bycar')}>Старые долги: по машинам</button>
                 <button className={`btn sm ${oldMode === 'sep' ? '' : 'ghost'}`} onClick={() => setOldMode('sep')}>отдельной строкой</button>
               </div>
@@ -218,9 +218,10 @@ export default function Kassa() {
                 <thead><tr><th>Машина</th>{curs.map((c) => <th key={c} style={th}>{SYM[c]}</th>)}<th style={th}>Долг сейчас</th></tr></thead>
                 <tbody>
                   {carRows.map(({ id, rec, debt }) => {
-                    const rows = (rec?.rows || []).filter((m) => oldMode === 'bycar' || !m.oldDebt);
+                    // «отдельной строкой»: часть платежа, покрывающая долг до начала периода, уходит в общую строку
+                    const rows = (rec?.rows || []).filter((m) => oldMode === 'bycar' || Number(m.amount) !== m.oldAmount);
                     const sums = {};
-                    for (const m of rows) sums[m.currency] = (sums[m.currency] || 0) + Number(m.amount);
+                    for (const m of rows) sums[m.currency] = (sums[m.currency] || 0) + Number(m.amount) - (oldMode === 'sep' ? m.oldAmount : 0);
                     const k = 'car' + id;
                     return (
                       <Fragment key={id}>
@@ -232,7 +233,8 @@ export default function Kassa() {
                         {open[k] && rows.map((m) => (
                           <tr key={m.source + m.source_id}>
                             <td style={subTd}>&nbsp;&nbsp;&nbsp;{fmtDate(m.op_date)} · №{m.rental_id}
-                              {m.oldDebt && <span style={{ color: NOTE, fontWeight: 600 }}> · оплата долга за аренду {fmtDate(m.rental?.issued_at)}–{fmtDate(m.rental?.returned_at || m.rental?.due_at)}</span>}
+                              <span className="muted"> · аренда {fmtDate(m.rental?.issued_at)}–{fmtDate(m.rental?.returned_at || m.rental?.due_at)}</span>
+                              {m.oldDebt && <span style={{ color: NOTE, fontWeight: 600 }}> · {m.oldAmount === Number(m.amount) ? 'оплата долга' : `в т.ч. долг ${fmtMoney(m.oldAmount, m.currency)}`} за дни до {fmtDate(from)}</span>}
                               {m.source === 'refund' && <span style={{ color: RED, fontWeight: 600 }}> · Возврат клиенту</span>}
                               {m.kind && m.kind !== 'rental' && <span style={{ color: OTHER, fontWeight: 600 }}> · {m.kind === 'damage' ? 'Повреждение' : m.kind === 'fine' ? 'Штраф' : 'Прочее'}</span>}
                               {m.account_id && accounts.find((a) => a.id === m.account_id)?.kind !== 'cash' && <span className="muted"> · {accName(m.account_id)}</span>}
@@ -246,11 +248,11 @@ export default function Kassa() {
                     );
                   })}
                   {oldMode === 'sep' && Object.keys(totalOld).length > 0 && (
-                    <tr><td><b style={{ color: NOTE }}>Оплата старых долгов</b></td>{curs.map((c) => <td key={c} style={th}>{cell(totalOld[c], c, GREEN)}</td>)}<td></td></tr>
+                    <tr><td><b style={{ color: NOTE }}>Оплата долгов за дни до {fmtDate(from)}</b></td>{curs.map((c) => <td key={c} style={th}>{cell(totalOld[c], c, GREEN)}</td>)}<td></td></tr>
                   )}
                   <tr style={{ background: 'var(--paper)', fontWeight: 800 }}><td>Итого поступления <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>(возвраты вычтены)</span></td>{curs.map((c) => <td key={c} style={th}>{cell(totalReceipts[c], c)}</td>)}<td></td></tr>
                   {Object.keys(totalOld).length > 0 && (
-                    <tr><td className="muted" style={{ fontSize: 12.5 }}>из них оплата старых долгов</td>{curs.map((c) => <td key={c} style={th}>{cell(totalOld[c], c, NOTE)}</td>)}<td></td></tr>
+                    <tr><td className="muted" style={{ fontSize: 12.5 }}>из них оплата долгов за дни до {fmtDate(from)}</td>{curs.map((c) => <td key={c} style={th}>{cell(totalOld[c], c, NOTE)}</td>)}<td></td></tr>
                   )}
                 </tbody>
               </table>
