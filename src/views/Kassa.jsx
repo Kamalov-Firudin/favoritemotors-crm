@@ -13,6 +13,7 @@ import {
 } from '../lib/cash.js';
 import { usePerms } from '../lib/perms.js';
 import { toast } from '../lib/ui.jsx';
+import ExpenseModal, { newExpenseForm } from './ExpenseModal.jsx';
 
 const SYM = { USD: '$', EUR: '€', TRY: '₺' };
 const GREEN = '#3B6D11', RED = '#993C1D', OTHER = '#8a5a1a', NOTE = '#2f5d9e';
@@ -35,6 +36,7 @@ export default function Kassa() {
   const [oldMode, setOldMode] = useState('bycar'); // старые долги: bycar | sep
   const [openingForm, setOpeningForm] = useState(null);
   const [transferForm, setTransferForm] = useState(null);
+  const [expense, setExpense] = useState(null); // { kind: 'car'|'office', form }
 
   const range = useMemo(() => {
     if (per === 'week') return weekRange(todayIso);
@@ -175,7 +177,13 @@ export default function Kassa() {
         {/* ── По кассам ── */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '0 0 8px' }}>
           <h3 style={{ fontSize: 15, margin: 0 }}>По кассам</h3>
-          {canWrite && <button className="btn sm" onClick={() => setTransferForm({ transfer_date: todayIso, from_account_id: '', to_account_id: '', amount_from: '', amount_to: '', fx_rate: '', note: '' })}>⇄ Перевод / обмен</button>}
+          {canWrite && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button className="btn sm" onClick={() => setExpense({ kind: 'car', form: newExpenseForm('car', todayIso) })}>+ Расход машины</button>
+              <button className="btn sm" onClick={() => setExpense({ kind: 'office', form: newExpenseForm('office', todayIso) })}>+ Расход офиса</button>
+              <button className="btn ghost sm" onClick={() => setTransferForm({ transfer_date: todayIso, from_account_id: '', to_account_id: '', amount_from: '', amount_to: '', fx_rate: '', note: '' })}>⇄ Перевод / обмен</button>
+            </div>
+          )}
         </div>
         <div className="card" style={{ overflowX: 'auto', marginBottom: 18 }}>
           <table>
@@ -283,12 +291,22 @@ export default function Kassa() {
                 </tbody>
               </table>
             </div>
-            <div className="hint" style={{ fontSize: 12, color: 'var(--ink-soft)', marginTop: 6 }}>Расходы вносятся там же, где раньше: вкладка «Финансы (как было)» → «Месяц», внизу. Новое поле — «Касса».</div>
+            <div className="hint" style={{ fontSize: 12, color: 'var(--ink-soft)', marginTop: 6 }}>Расход вносится кнопками «+ Расход машины» / «+ Расход офиса» в блоке «По кассам». Изменить или скрыть расход — во вкладке «Финансы (как было)» → «Месяц».</div>
           </div>
         </div>
       </>)}
 
       {openingForm && <OpeningModal accounts={accounts} form={openingForm} setForm={setOpeningForm} onDone={() => { setOpeningForm(null); load(); }} />}
+      {expense && (
+        <ExpenseModal
+          kind={expense.kind}
+          cars={(data?.cars || []).filter((c) => c.status !== 'hidden').sort((a, b) => String(a.name).localeCompare(String(b.name)))}
+          accounts={accounts}
+          form={expense.form}
+          setForm={(f) => setExpense(f ? { ...expense, form: f } : null)}
+          onDone={() => { setExpense(null); load(); }}
+        />
+      )}
       {transferForm && <TransferModal accounts={accounts} form={transferForm} setForm={setTransferForm} onDone={() => { setTransferForm(null); load(); }} />}
     </div>
   );
