@@ -163,6 +163,7 @@ tr:hover td { background: #fbf9f4; }
 /* --- Экран входа --- */
 .login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--paper); }
 .login-box { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 40px; width: 100%; max-width: 400px; box-shadow: 0 8px 32px rgba(0,0,0,.08); }
+.login-logo { display: block; width: 120px; height: auto; margin: 0 auto 18px; }
 .login-box h1 { margin: 0 0 4px; font-size: 22px; }
 .login-box p { margin: 0 0 28px; color: var(--ink-soft); font-size: 14px; }
 .login-box .field { margin-bottom: 14px; }

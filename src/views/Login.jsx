@@ -19,6 +19,7 @@ export default function Login() {
   return (
     <div className="login-wrap">
       <div className="login-box">
+        <img src="/logo.png" alt="Favorite Motors" className="login-logo" />
         <h1>FavoriteMotors</h1>
         <p>Система учёта аренды автомобилей</p>
         {error && <div className="login-error">{error}</div>}
