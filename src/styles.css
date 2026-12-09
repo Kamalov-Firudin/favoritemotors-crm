@@ -187,8 +187,11 @@ tr:hover td { background: #fbf9f4; }
   html, body { overscroll-behavior-y: none; }
   .app { display: block; height: 100dvh; }
   .rail { display: none; }
-  .main { height: 100dvh; overflow-y: auto;
-          padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  /* Шапка стоит на месте, прокручивается только .content — иначе iOS размывает шапку у статус-бара */
+  .main { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  .topbar { position: relative; flex: none; }
+  .content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+             padding-bottom: calc(88px + env(safe-area-inset-bottom)) !important; }
 
   /* Шапка: счётчики в одну строку с прокруткой, колокольчик справа */
   .topbar { padding: calc(8px + env(safe-area-inset-top)) 12px 8px; gap: 6px; flex-wrap: nowrap; overflow-x: auto; align-items: center; scrollbar-width: none; }
@@ -274,7 +277,7 @@ tr:hover td { background: #fbf9f4; }
 
   /* Пока открыто окно, нижнее меню скрыто (класс ставит mobile.js; :has — запасной вариант) */
   body.m-modal-open .m-tabbar, body:has(.overlay) .m-tabbar { display: none !important; }
-  body.m-modal-open .main { padding-bottom: 0; }
+  body.m-modal-open .content { padding-bottom: 24px !important; }
 
   /* Уведомления на телефоне — лист сверху поверх всего */
   .m-notif-overlay { position: fixed; inset: 0; z-index: 45; background: rgba(28,27,24,.42); }
