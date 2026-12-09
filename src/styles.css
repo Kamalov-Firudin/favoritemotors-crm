@@ -250,6 +250,13 @@ tr:hover td { background: #fbf9f4; }
   .row-actions { justify-content: flex-start; gap: 6px; padding-top: 4px; }
   .row-actions .btn.sm { flex: 1 1 auto; }
 
+  /* iPhone (iOS 26–27): система сама кладёт размытие на верх экрана приложения.
+     Опускаем счётчики ниже этой зоны; сама зона остаётся пустой полосой цвета шапки. */
+  @supports (-webkit-touch-callout: none) {
+    .topbar { padding-top: calc(env(safe-area-inset-top) + var(--ios-top-gap, 40px)); }
+    .m-notif-sheet { top: calc(env(safe-area-inset-top) + var(--ios-top-gap, 40px) + 50px); }
+  }
+
   /* Колокольчик всегда виден справа, даже когда счётчики прокручиваются */
   .topbar { padding-right: 0; }
   .notif-wrap { position: sticky !important; right: 0; flex: 0 0 auto; background: var(--panel); padding: 0 12px 0 8px; box-shadow: -8px 0 8px -4px var(--panel); z-index: 1; }
