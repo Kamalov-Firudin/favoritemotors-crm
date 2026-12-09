@@ -36,10 +36,17 @@ function labelTables(root) {
 export function useMobileTableLabels() {
   useEffect(() => {
     let raf = 0;
-    const run = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => labelTables(document)); };
+    const run = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        labelTables(document);
+        // Открыто окно → прячем нижнее меню, чтобы кнопки «Отмена/Сохранить» не оказались под ним
+        document.body.classList.toggle('m-modal-open', !!document.querySelector('.overlay'));
+      });
+    };
     run();
     const obs = new MutationObserver(run);
     obs.observe(document.body, { childList: true, subtree: true });
-    return () => { obs.disconnect(); cancelAnimationFrame(raf); };
+    return () => { obs.disconnect(); cancelAnimationFrame(raf); document.body.classList.remove('m-modal-open'); };
   }, []);
 }

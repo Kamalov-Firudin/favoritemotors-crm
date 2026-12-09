@@ -186,7 +186,7 @@ tr:hover td { background: #fbf9f4; }
   html, body { overscroll-behavior-y: none; }
   .app { display: block; height: 100dvh; }
   .rail { display: none; }
-  .main { height: 100dvh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  .main { height: 100dvh; overflow-y: auto;
           padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
 
   /* Шапка: счётчики в одну строку с прокруткой, колокольчик справа */
@@ -270,6 +270,10 @@ tr:hover td { background: #fbf9f4; }
   .active-grid { grid-template-columns: 1fr; }
   .login-box { padding: 28px 20px; margin: 0 12px; }
   .toast-wrap { top: calc(10px + env(safe-area-inset-top)); left: 12px; right: 12px; max-width: none; }
+
+  /* Пока открыто окно, нижнее меню скрыто (класс ставит mobile.js; :has — запасной вариант) */
+  body.m-modal-open .m-tabbar, body:has(.overlay) .m-tabbar { display: none !important; }
+  body.m-modal-open .main { padding-bottom: 0; }
 
   /* Нижнее меню */
   .m-tabbar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: var(--rail);
