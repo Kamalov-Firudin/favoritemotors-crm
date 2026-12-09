@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { supabase } from './lib/supabase.js';
 import { getStats, getNotifications, getMyProfile } from './lib/api.js';
 import { PermsContext, permsForRole } from './lib/perms.js';
@@ -41,6 +42,7 @@ export default function App() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [readCount, setReadCount] = useState(0);
   const panelRef = useRef(null);
+  const sheetRef = useRef(null); // телефон: панель уведомлений вынесена в body
   const isMobile = useIsMobile();
   const [moreOpen, setMoreOpen] = useState(false);
   useMobileTableLabels();
@@ -75,7 +77,10 @@ export default function App() {
   // Закрыть панель уведомлений при клике вне
   useEffect(() => {
     if (!notifOpen) return;
-    const handler = (e) => { if (panelRef.current && !panelRef.current.contains(e.target)) setNotifOpen(false); };
+    const handler = (e) => {
+      const inside = (panelRef.current && panelRef.current.contains(e.target)) || (sheetRef.current && sheetRef.current.contains(e.target));
+      if (!inside) setNotifOpen(false);
+    };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, [notifOpen]);
@@ -131,6 +136,34 @@ export default function App() {
     ...(perms.canWrite ? [['trash', 'Корзина']] : []),
   ];
 
+  const notifList = (
+    <>
+      <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)', display: 'flex', justifyContent: 'space-between' }}>
+        <b style={{ fontSize: 14 }}>Уведомления</b>
+        <span style={{ fontSize: 12, color: 'var(--ink-soft)' }}>{notifications.length} событий</span>
+      </div>
+      {notifications.length === 0
+        ? <div style={{ padding: '24px 16px', textAlign: 'center', color: 'var(--ink-soft)', fontSize: 13 }}>Всё в порядке</div>
+        : notifications.map(n => {
+          const s = TYPE_STYLE[n.type] || TYPE_STYLE.info;
+          return (
+            <div key={n.id} onClick={() => goToTab(n.tab)}
+              style={{ padding: '11px 16px', borderBottom: '1px solid var(--line)', cursor: 'pointer', display: 'flex', gap: 10 }}
+              onMouseEnter={e => e.currentTarget.style.background = s.bg}
+              onMouseLeave={e => e.currentTarget.style.background = ''}
+            >
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: s.dot, flexShrink: 0, marginTop: 5 }} />
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 500, color: s.text }}>{n.text}</div>
+                <div style={{ fontSize: 12, color: 'var(--ink-soft)', marginTop: 2 }}>{n.sub}</div>
+              </div>
+            </div>
+          );
+        })
+      }
+    </>
+  );
+
   return (
    <PermsContext.Provider value={perms}>
     <UIRoot />
@@ -180,37 +213,22 @@ export default function App() {
               )}
             </button>
 
-            {notifOpen && (
+            {notifOpen && !isMobile && (
               <div className="notif-panel" style={{
                 position: 'absolute', top: 'calc(100% + 8px)', right: 0,
                 width: 380, maxHeight: 480, overflowY: 'auto',
                 background: 'var(--panel)', border: '1px solid var(--line)',
                 borderRadius: 12, boxShadow: '0 8px 32px rgba(0,0,0,.15)', zIndex: 100,
               }}>
-                <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)', display: 'flex', justifyContent: 'space-between' }}>
-                  <b style={{ fontSize: 14 }}>Уведомления</b>
-                  <span style={{ fontSize: 12, color: 'var(--ink-soft)' }}>{notifications.length} событий</span>
-                </div>
-                {notifications.length === 0
-                  ? <div style={{ padding: '24px 16px', textAlign: 'center', color: 'var(--ink-soft)', fontSize: 13 }}>Всё в порядке</div>
-                  : notifications.map(n => {
-                    const s = TYPE_STYLE[n.type] || TYPE_STYLE.info;
-                    return (
-                      <div key={n.id} onClick={() => goToTab(n.tab)}
-                        style={{ padding: '11px 16px', borderBottom: '1px solid var(--line)', cursor: 'pointer', display: 'flex', gap: 10 }}
-                        onMouseEnter={e => e.currentTarget.style.background = s.bg}
-                        onMouseLeave={e => e.currentTarget.style.background = ''}
-                      >
-                        <span style={{ width: 8, height: 8, borderRadius: '50%', background: s.dot, flexShrink: 0, marginTop: 5 }} />
-                        <div>
-                          <div style={{ fontSize: 13, fontWeight: 500, color: s.text }}>{n.text}</div>
-                          <div style={{ fontSize: 12, color: 'var(--ink-soft)', marginTop: 2 }}>{n.sub}</div>
-                        </div>
-                      </div>
-                    );
-                  })
-                }
+                {notifList}
               </div>
+            )}
+            {/* Телефон: панель поверх всего экрана (через portal — иначе Safari обрезает её прокручиваемой шапкой) */}
+            {notifOpen && isMobile && createPortal(
+              <div className="m-notif-overlay" onClick={() => setNotifOpen(false)}>
+                <div className="m-notif-sheet" ref={sheetRef} onClick={(e) => e.stopPropagation()}>{notifList}</div>
+              </div>,
+              document.body,
             )}
           </div>
         </div>
@@ -230,12 +248,12 @@ export default function App() {
 
       {/* Телефон: нижнее меню. Основные разделы + «Ещё» (остальное, бэкап, выход) */}
       {isMobile && (() => {
-        const MAIN = ['bookings', 'rentals', 'calendar', 'cars'];
+        const MAIN = ['rentals', 'bookings', 'clients', 'finances']; // порядок задан владельцем 09.12.2026
         const more = NAV.filter(([k]) => !MAIN.includes(k));
         const moreActive = more.some(([k]) => k === tab);
         return (<>
           <nav className="m-tabbar">
-            {NAV.filter(([k]) => MAIN.includes(k)).map(([key, label]) => (
+            {MAIN.map((k) => NAV.find(([key]) => key === k)).filter(Boolean).map(([key, label]) => (
               <button key={key} className={tab === key && !moreOpen ? 'active' : ''} onClick={() => switchTab(key)}>{label}</button>
             ))}
             <button className={moreOpen || moreActive ? 'active' : ''} onClick={() => setMoreOpen((v) => !v)}>Ещё</button>
