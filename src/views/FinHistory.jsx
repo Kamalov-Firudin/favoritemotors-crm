@@ -69,7 +69,7 @@ export default function FinHistory() {
         <span className="muted" style={{ marginLeft: 'auto', fontSize: 12.5 }}>{rows.length} операций</span>
       </div>
       <div className="card" style={{ overflowX: 'auto' }}>
-        <table>
+        <table className="m-cards">
           <thead><tr><th>Дата</th><th>Тип</th><th>Касса</th><th>Машина / статья</th><th>Аренда</th><th>Описание</th><th style={{ textAlign: 'right' }}>Сумма</th><th></th></tr></thead>
           <tbody>
             {rows.length === 0 && <tr><td colSpan={8} className="muted">Операций нет. Касса ведётся с {fmtDate(accounts[0]?.opening_date)}; более ранние — во вкладке «Финансы (как было)».</td></tr>}

@@ -110,14 +110,14 @@ export default function Clients() {
         {filtered.length === 0 ? (
           <div className="empty"><b>{rows.length === 0 ? 'Пока нет клиентов' : 'Ничего не найдено'}</b>{rows.length === 0 ? 'Добавьте клиента — он появится в выборе при создании брони.' : 'Измените поиск или фильтр.'}</div>
         ) : (
-          <table>
+          <table className="m-cards">
             <thead><tr><th>№</th><th>Фамилия</th><th>Имя</th><th>Отчество</th><th>Телефон</th><th>Email</th><th>Баланс</th><th>Дата рожд.</th><th>Источник</th><th></th></tr></thead>
             <tbody>
               {pageClients.map((c) => {
                 const bal = balanceOf(c.id); const debtor = isDebtor(bal);
                 return (
                   <tr key={c.id}>
-                    <td className="mono muted">{c.id}</td>
+                    <td className="mono muted m-id">{c.id}</td>
                     <td><b onClick={() => setCardClient(c)} style={{ cursor: 'pointer', color: 'var(--accent)' }} title="Открыть карточку и историю">{c.last_name || '—'}</b>{c.category && c.category !== 'Обычный' && <span className={`badge ${c.category === 'Чёрный список' ? 'maintenance' : 'free'}`} style={{ marginLeft: 6 }}>{c.category === 'Чёрный список' ? 'ЧС' : c.category}</span>}</td>
                     <td>{c.first_name || '—'}</td>
                     <td className="muted">{c.middle_name || '—'}</td>

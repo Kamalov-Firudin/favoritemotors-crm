@@ -76,7 +76,7 @@ export default function Cars({ onChange }) {
         {rows.length === 0 ? (
           <div className="empty"><b>Пока нет машин</b>Добавьте первую — она появится в выборе при создании аренды.</div>
         ) : (
-          <table>
+          <table className="m-cards">
             <thead><tr><th>Марка / модель</th><th>Госномер</th><th>Тип</th><th>Год</th><th>Коробка</th><th>Статус</th><th></th></tr></thead>
             <tbody>
               {rows.map((c) => (

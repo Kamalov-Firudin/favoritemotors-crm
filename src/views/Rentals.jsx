@@ -8,6 +8,7 @@ import BookingForm from './BookingForm.jsx';
 import PaymentsPanel from './PaymentsPanel.jsx';
 import Pagination from './Pagination.jsx';
 import { toast, confirmDialog } from '../lib/ui.jsx';
+import { useIsMobile } from '../lib/mobile.js';
 
 const PAGE_SIZE = 50;
 
@@ -28,6 +29,8 @@ export default function Rentals({ mode, onChange }) {
   const [filterTo, setFilterTo] = useState('');
   const [showHistory, setShowHistory] = useState(false);
   const [page, setPage] = useState(1);
+  const isMobile = useIsMobile();
+  const [filtersOpen, setFiltersOpen] = useState(false); // телефон: фильтры свёрнуты
   useEffect(() => { setPage(1); }, [filterCar, filterClient, filterNum, filterFrom, filterTo, showHistory, mode]);
 
   const [returnForm, setReturnForm] = useState(null); // форма возврата
@@ -183,7 +186,15 @@ export default function Rentals({ mode, onChange }) {
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+      {isMobile && (
+        <div className="m-filter-toggle">
+          <button className={`btn sm ${hasFilters ? '' : 'ghost'}`} onClick={() => setFiltersOpen((v) => !v)}>
+            {filtersOpen ? 'Скрыть фильтры' : `Фильтры${hasFilters ? ' · есть' : ''}`}
+          </button>
+          <span className="muted" style={{ fontSize: 12 }}>{rows.length} записей</span>
+        </div>
+      )}
+      <div className={`filters${isMobile && !filtersOpen ? ' m-hidden' : ''}`} style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
         <div className="field" style={{ margin: 0 }}>
           <label style={{ fontSize: 11 }}>№ аренды</label>
           <input value={filterNum} onChange={(e) => setFilterNum(e.target.value)} placeholder="например 179" inputMode="numeric" style={{ width: 120 }} />
@@ -219,7 +230,7 @@ export default function Rentals({ mode, onChange }) {
             {hasFilters && <button className="btn ghost sm" onClick={clearFilters} style={{ marginTop: 8 }}>Сбросить фильтры</button>}
           </div>
         ) : (
-          <table>
+          <table className="m-cards">
             <thead><tr>
               <th>№</th><th>Машина</th><th>Клиент</th><th>{isBooking ? 'С' : 'Выдана'}</th><th>{isBooking ? 'По' : 'Возврат'}</th>
               <th>Выдача</th><th>Приём</th><th>Пробег</th><th>Сумма</th><th>Долг</th><th>Статус</th><th></th>
@@ -227,7 +238,7 @@ export default function Rentals({ mode, onChange }) {
             <tbody>
               {pageRows.map((r) => (
                 <tr key={r.id}>
-                  <td className="mono muted">{r.id}</td>
+                  <td className="mono muted m-id">{r.id}</td>
                   <td><b>{r.car_name}</b> <span className="muted mono">{r.car_plate || ''}</span></td>
                   <td>{r.client_name}</td>
                   <td className="mono">{fmtDate(r.issued_at)}</td>

@@ -207,7 +207,7 @@ export default function Maintenance({ cars }) {
             {filter === 'all' && 'Добавьте первую запись — нажмите «+ Добавить запись».'}
           </div>
         ) : (
-          <table>
+          <table className="m-cards">
             <thead>
               <tr>
                 <th>Машина</th>

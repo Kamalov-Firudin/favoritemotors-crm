@@ -203,7 +203,7 @@ export default function CarCard({ car, rentals: allRentals, onClose, onChange })
               {carRentals.length === 0
                 ? <div className="empty"><b>Аренд ещё не было</b></div>
                 : (
-                  <table>
+                  <table className="m-cards">
                     <thead><tr><th>Клиент</th><th>Выдана</th><th>Возврат</th><th>Сумма</th><th>Статус</th></tr></thead>
                     <tbody>
                       {carRentals.map((r) => (
@@ -236,7 +236,7 @@ export default function CarCard({ car, rentals: allRentals, onClose, onChange })
               {expenses.length === 0
                 ? <div className="empty"><b>Расходов ещё нет</b>Добавьте первый — ТО, ремонт, страховку.</div>
                 : (
-                  <table>
+                  <table className="m-cards">
                     <thead><tr><th>Дата</th><th>Категория</th><th>Описание</th><th>Сумма</th><th></th></tr></thead>
                     <tbody>
                       {expenses.map((e) => (

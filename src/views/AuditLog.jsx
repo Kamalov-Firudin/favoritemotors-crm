@@ -82,7 +82,7 @@ export default function AuditLog() {
           : filtered.length === 0
           ? <div className="empty"><b>Действий пока нет</b>Журнал заполняется автоматически при работе с системой.</div>
           : (
-            <table>
+            <table className="m-cards">
               <thead>
                 <tr>
                   <th>Дата и время</th>

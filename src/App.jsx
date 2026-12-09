@@ -14,6 +14,7 @@ import AuditLog from './views/AuditLog.jsx';
 import Trash from './views/Trash.jsx';
 import { UIRoot, toast, confirmDialog } from './lib/ui.jsx';
 import { exportBackup } from './lib/backup.js';
+import { useIsMobile, useMobileTableLabels } from './lib/mobile.js';
 
 // Общие функции живут в src/lib/helpers.js (чистые, покрыты тестами); здесь — реэкспорт для старых импортов.
 export { CURRENCIES, toMinor, fromMinor, fmtMoney, fmtDate, rentalDays, rentalDaysT, clientBalance } from './lib/helpers.js';
@@ -33,13 +34,16 @@ export default function App() {
   const perms = permsForRole(role);
   const [tab, setTab] = useState(() => localStorage.getItem('fm_tab') || 'bookings');
 
-  const switchTab = (t) => { setTab(t); localStorage.setItem('fm_tab', t); };
+  const switchTab = (t) => { setTab(t); localStorage.setItem('fm_tab', t); setMoreOpen(false); };
   const [stats, setStats] = useState({ total: 0, out: 0, free: 0, reserved: 0, maintenance: 0 });
   const [cars, setCars] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [notifOpen, setNotifOpen] = useState(false);
   const [readCount, setReadCount] = useState(0);
   const panelRef = useRef(null);
+  const isMobile = useIsMobile();
+  const [moreOpen, setMoreOpen] = useState(false);
+  useMobileTableLabels();
 
   // Авторизация
   useEffect(() => {
@@ -159,7 +163,7 @@ export default function App() {
           {stats.maintenance > 0 && <div className="chip"><div className="v">{stats.maintenance}</div><div className="l">На ремонте</div></div>}
 
           {/* Колокольчик */}
-          <div ref={panelRef} style={{ marginLeft: 'auto', position: 'relative' }}>
+          <div ref={panelRef} className="notif-wrap" style={{ marginLeft: 'auto', position: 'relative' }}>
             <button onClick={openNotif} style={{
               position: 'relative', background: 'none', border: '1px solid var(--line)',
               borderRadius: 10, padding: '8px 12px', cursor: 'pointer', fontSize: 18,
@@ -177,7 +181,7 @@ export default function App() {
             </button>
 
             {notifOpen && (
-              <div style={{
+              <div className="notif-panel" style={{
                 position: 'absolute', top: 'calc(100% + 8px)', right: 0,
                 width: 380, maxHeight: 480, overflowY: 'auto',
                 background: 'var(--panel)', border: '1px solid var(--line)',
@@ -223,6 +227,38 @@ export default function App() {
           {tab === 'trash'       && perms.canWrite && <Trash onChange={refreshAll} />}
         </div>
       </div>
+
+      {/* Телефон: нижнее меню. Основные разделы + «Ещё» (остальное, бэкап, выход) */}
+      {isMobile && (() => {
+        const MAIN = ['bookings', 'rentals', 'calendar', 'cars'];
+        const more = NAV.filter(([k]) => !MAIN.includes(k));
+        const moreActive = more.some(([k]) => k === tab);
+        return (<>
+          <nav className="m-tabbar">
+            {NAV.filter(([k]) => MAIN.includes(k)).map(([key, label]) => (
+              <button key={key} className={tab === key && !moreOpen ? 'active' : ''} onClick={() => switchTab(key)}>{label}</button>
+            ))}
+            <button className={moreOpen || moreActive ? 'active' : ''} onClick={() => setMoreOpen((v) => !v)}>Ещё</button>
+          </nav>
+          {moreOpen && (
+            <div className="m-sheet-overlay" onClick={() => setMoreOpen(false)}>
+              <div className="m-sheet" onClick={(e) => e.stopPropagation()}>
+                {more.map(([key, label]) => (
+                  <button key={key} className={tab === key ? 'active' : ''} onClick={() => switchTab(key)}>{label}</button>
+                ))}
+                <div className="m-sheet-foot">
+                  {perms.canPurge && (
+                    <button onClick={() => { setMoreOpen(false); doBackup(); }} disabled={backingUp}>
+                      {backingUp ? 'Выгрузка...' : '↓ Скачать бэкап'}
+                    </button>
+                  )}
+                  <button onClick={signOut}>Выйти ({session.user.email})</button>
+                </div>
+              </div>
+            </div>
+          )}
+        </>);
+      })()}
     </div>
    </PermsContext.Provider>
   );

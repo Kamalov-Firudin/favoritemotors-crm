@@ -138,7 +138,7 @@ export default function PaymentsPanel({ rental, onClose, onChanged, initialMode 
             {rows === null ? <div className="muted" style={{ padding: 8 }}>Загрузка…</div>
               : rows.length === 0 ? <div className="empty" style={{ padding: '14px' }}><b>Платежей ещё нет</b></div>
               : (
-                <table>
+                <table className="m-cards">
                   <thead><tr><th>Дата</th><th>Сумма</th><th>Категория</th><th>Заметка</th><th></th></tr></thead>
                   <tbody>{rows.map((p) => {
                     const k = p.kind ?? 'rental';

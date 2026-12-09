@@ -112,7 +112,7 @@ export default function Trash({ onChange }) {
         {rows.length === 0 ? (
           <div className="empty"><b>Пусто</b>Здесь нет скрытых записей.</div>
         ) : (
-          <table>
+          <table className="m-cards">
             <thead><tr><th>Запись</th><th style={{ width: 220 }}></th></tr></thead>
             <tbody>
               {rows.map((r) => (

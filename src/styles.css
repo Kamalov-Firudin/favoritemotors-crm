@@ -175,3 +175,116 @@ tr:hover td { background: #fbf9f4; }
 .toast-warn  { background: #9c6b16; }
 .toast-success, .toast-ok { background: #3B6D11; }
 @keyframes toastIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Телефон (≤ 760px) — 09.12.2026. Только вёрстка, логика не меняется.
+   Нижнее меню, окна на весь экран, списки карточками.
+   ═══════════════════════════════════════════════════════════════════════ */
+.m-tabbar, .m-sheet-overlay, .m-filter-toggle { display: none; }
+
+@media (max-width: 760px) {
+  html, body { overscroll-behavior-y: none; }
+  .app { display: block; height: 100dvh; }
+  .rail { display: none; }
+  .main { height: 100dvh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+          padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+
+  /* Шапка: счётчики в одну строку с прокруткой, колокольчик справа */
+  .topbar { padding: calc(8px + env(safe-area-inset-top)) 12px 8px; gap: 6px; flex-wrap: nowrap; overflow-x: auto; align-items: center; scrollbar-width: none; }
+  .topbar::-webkit-scrollbar { display: none; }
+  .chip { min-width: 0; flex: 0 0 auto; padding: 5px 10px; border-radius: 8px; display: flex; align-items: baseline; gap: 5px; }
+  .chip .v { font-size: 16px; }
+  .chip .l { font-size: 10px; letter-spacing: .03em; white-space: nowrap; }
+  .notif-panel { position: fixed !important; top: calc(56px + env(safe-area-inset-top)) !important; left: 8px !important; right: 8px !important;
+                 width: auto !important; max-height: 70dvh !important; }
+
+  .content { padding: 14px 12px 24px; }
+  .head { flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .head h1, .content h1 { font-size: 19px !important; }
+  .toolbar { flex-wrap: wrap; gap: 8px; }
+  .toolbar .search { max-width: none; flex: 1 1 100%; }
+
+  /* Удобные для пальца кнопки; 16px в полях — iPhone не зумит страницу */
+  .btn { min-height: 40px; padding: 9px 14px; }
+  .btn.sm { min-height: 36px; padding: 7px 12px; font-size: 13px; }
+  input, select, textarea, .field input, .field select, .field textarea { font-size: 16px !important; }
+
+  /* Фильтры: свёрнуты по кнопке, при открытии — по две в ряд */
+  .m-filter-toggle { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .filters.m-hidden { display: none !important; }
+  .filters { display: grid !important; grid-template-columns: 1fr 1fr; gap: 8px !important; }
+  .filters > .field { min-width: 0 !important; }
+  .filters input, .filters select { width: 100% !important; }
+  .filters > span { display: none; }
+
+  /* Окна: на весь экран, поля в одну колонку, кнопки внизу всегда видны */
+  .overlay { padding: 0; align-items: stretch; }
+  .modal { max-width: none !important; max-height: none; height: 100dvh; border-radius: 0; display: flex; flex-direction: column; }
+  .modal-head { position: sticky; top: 0; background: var(--panel); z-index: 2; padding: calc(12px + env(safe-area-inset-top)) 16px 12px; }
+  .modal-body { grid-template-columns: 1fr !important; padding: 16px; flex: 1; align-content: start; }
+  .modal-body > * { grid-column: 1 / -1 !important; }
+  .modal-foot { position: sticky; bottom: 0; background: var(--panel); padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); flex-wrap: wrap; }
+  .modal-foot .btn { flex: 1 1 auto; }
+  .x { font-size: 28px; padding: 4px 8px; }
+  /* подтверждение «Да/Отмена» — оставляем компактным окном */
+  .overlay[style*="1000"] { padding: 16px; align-items: center; }
+  .overlay[style*="1000"] .modal { height: auto; border-radius: 14px; }
+
+  /* Таблицы-отчёты прокручиваются вбок; списки (.m-cards) — карточками */
+  .card { overflow-x: auto; }
+  table.m-cards, table.m-cards tbody { display: block; }
+  table.m-cards thead { display: none; }
+  table.m-cards tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  table.m-cards tr:last-child { border-bottom: none; }
+  table.m-cards td { display: block; padding: 0; border: none; font-size: 14px; min-width: 0; overflow-wrap: anywhere; background: none !important; }
+  table.m-cards td[data-label]:not([data-label=""])::before {
+    content: attr(data-label); display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-soft); font-family: var(--sans); font-weight: 600; margin-bottom: 1px;
+  }
+  /* первая значимая ячейка и колонка действий — во всю ширину */
+  table.m-cards td[colspan], table.m-cards td:last-child { grid-column: 1 / -1; }
+  table.m-cards td:last-child:empty { display: none; }
+  .row-actions { justify-content: flex-start; gap: 6px; padding-top: 4px; }
+  .row-actions .btn.sm { flex: 1 1 auto; }
+
+  /* Колокольчик всегда виден справа, даже когда счётчики прокручиваются */
+  .topbar { padding-right: 0; }
+  .notif-wrap { position: sticky !important; right: 0; flex: 0 0 auto; background: var(--panel); padding: 0 12px 0 8px; box-shadow: -8px 0 8px -4px var(--panel); z-index: 1; }
+  .notif-wrap > button { padding: 6px 10px !important; font-size: 16px !important; }
+
+  /* Карточка списка: № в правом углу, первая ячейка — заголовок без подписи */
+  table.m-cards tr { position: relative; }
+  table.m-cards td.m-id { position: absolute; top: 12px; right: 14px; font-size: 12px; }
+  table.m-cards td.m-id::before { content: "№" !important; display: inline !important; font-size: 12px !important; text-transform: none !important; letter-spacing: 0 !important; font-family: var(--mono) !important; font-weight: 400 !important; color: var(--ink-soft); }
+  table.m-cards td:first-child:not(.m-id), table.m-cards td.m-id + td { grid-column: 1 / -1; font-size: 15px; padding-right: 56px; }
+  table.m-cards td:first-child:not(.m-id)::before, table.m-cards td.m-id + td::before { display: none !important; }
+
+  /* Шапки разделов с кнопками (календарь и др.) переносятся */
+  .head > div { flex-wrap: wrap; }
+  .head > div > span.muted { flex-basis: 100%; margin: 0 !important; }
+  .head > div > input { flex: 1 1 140px; }
+
+  /* Календарь: узкая колонка машин */
+  .cal-car { width: 108px; flex: 0 0 108px; padding: 6px 8px; }
+  .cal-legend { flex-wrap: wrap; gap: 10px; }
+
+  .active-grid { grid-template-columns: 1fr; }
+  .login-box { padding: 28px 20px; margin: 0 12px; }
+  .toast-wrap { top: calc(10px + env(safe-area-inset-top)); left: 12px; right: 12px; max-width: none; }
+
+  /* Нижнее меню */
+  .m-tabbar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: var(--rail);
+              padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); gap: 4px; }
+  .m-tabbar button { flex: 1; background: none; border: none; color: #cfcabd; font-family: var(--sans); font-size: 12.5px;
+                     padding: 12px 2px; border-radius: 10px; cursor: pointer; }
+  .m-tabbar button.active { background: var(--accent); color: #fff; font-weight: 600; }
+
+  /* «Ещё» — лист снизу */
+  .m-sheet-overlay { display: block; position: fixed; inset: 0; background: rgba(28,27,24,.42); z-index: 39; }
+  .m-sheet { position: absolute; left: 0; right: 0; bottom: calc(60px + env(safe-area-inset-bottom)); background: var(--rail);
+             border-radius: 16px 16px 0 0; padding: 10px 10px 6px; display: flex; flex-direction: column; gap: 2px; }
+  .m-sheet button { text-align: left; background: none; border: none; color: #e9e5db; font-family: var(--sans); font-size: 16px;
+                    padding: 14px 14px; border-radius: 10px; cursor: pointer; }
+  .m-sheet button.active { background: var(--accent); color: #fff; font-weight: 600; }
+  .m-sheet-foot { border-top: 1px solid rgba(255,255,255,.12); margin-top: 6px; padding-top: 6px; display: flex; flex-direction: column; }
+  .m-sheet-foot button { font-size: 14px; color: var(--rail-soft); }
+}
