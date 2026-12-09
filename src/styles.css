@@ -199,8 +199,6 @@ tr:hover td { background: #fbf9f4; }
   .chip { min-width: 0; flex: 0 0 auto; padding: 5px 10px; border-radius: 8px; display: flex; align-items: baseline; gap: 5px; }
   .chip .v { font-size: 16px; }
   .chip .l { font-size: 10px; letter-spacing: .03em; white-space: nowrap; }
-  .notif-panel { position: fixed !important; top: calc(56px + env(safe-area-inset-top)) !important; left: 8px !important; right: 8px !important;
-                 width: auto !important; max-height: 70dvh !important; }
 
   .content { padding: 14px 12px 24px; }
   .head { flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }

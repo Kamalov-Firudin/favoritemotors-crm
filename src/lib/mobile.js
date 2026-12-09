@@ -25,7 +25,7 @@ function labelTables(root) {
     table.querySelectorAll('tbody tr').forEach((tr) => {
       let col = 0;
       [...tr.children].forEach((td) => {
-        const label = heads[col] || '';
+        const label = (td.colSpan || 1) > 1 ? '' : (heads[col] || ''); // строка «пусто» на всю ширину — без подписи
         if (td.getAttribute('data-label') !== label) td.setAttribute('data-label', label);
         col += td.colSpan || 1;
       });
