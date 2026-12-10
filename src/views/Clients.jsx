@@ -158,9 +158,9 @@ export default function Clients() {
 
               <div className="field"><label>Номер паспорта</label><input value={form.passport_number} onChange={set('passport_number')} /></div>
               <div className="field"><label>Паспорт выдан</label><input type="date" value={form.passport_issued || ''} onChange={set('passport_issued')} /></div>
+              <div className="field"><label>Гражданство</label><input value={form.country || ''} onChange={set('country')} placeholder="Турция, Казахстан..." /></div>
               <div className="field"><label>Номер вод. удостоверения</label><input value={form.license_number} onChange={set('license_number')} /></div>
               <div className="field"><label>Вод. удв. выдано</label><input type="date" value={form.license_issued || ''} onChange={set('license_issued')} /></div>
-              <div className="field"><label>Гражданство</label><input value={form.country || ''} onChange={set('country')} placeholder="Турция, Казахстан..." /></div>
               <div className="field"><label>Страна выдачи прав</label><input value={form.license_country || ''} onChange={set('license_country')} placeholder={form.country ? `пусто = ${form.country}` : 'если отличается от гражданства'} /></div>
               <div className="field full"><label>Примечание</label><textarea value={form.note} onChange={set('note')} /></div>
             </div>
