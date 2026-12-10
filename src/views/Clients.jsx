@@ -8,10 +8,10 @@ import { cars as carsApi, clients as clientsApi, rentals as rentalsApi, carExpen
 
 const CATEGORIES = ['Обычный', 'Постоянный', 'Лояльный', 'Чёрный список'];
 const EMPTY = {
-  first_name: '', last_name: '', middle_name: '', phone: '', phone2: '', email: '',
+  first_name: '', last_name: '', phone: '', phone2: '', email: '',
   birth_date: '', source: '', category: 'Обычный',
   passport_number: '', passport_issued: '', country: '',
-  license_number: '', license_issued: '',
+  license_number: '', license_issued: '', license_country: '',
   discount: '', note: '',
 };
 
@@ -57,13 +57,14 @@ export default function Clients() {
     const t = (v) => (typeof v === 'string' ? v.trim() || null : v);
     const payload = {
       ...form,
-      first_name: t(form.first_name), last_name: t(form.last_name), middle_name: t(form.middle_name),
+      first_name: t(form.first_name), last_name: t(form.last_name),
       phone: t(form.phone), phone2: t(form.phone2), email: t(form.email),
       birth_date: t(form.birth_date) || null,
       source: t(form.source),
       passport_number: t(form.passport_number), passport_issued: t(form.passport_issued) || null, country: t(form.country),
       license_number: t(form.license_number),
       license_issued: t(form.license_issued) || null,
+      license_country: t(form.license_country),
       note: t(form.note),
       discount: Number(form.discount) || 0,
     };
@@ -85,7 +86,7 @@ export default function Clients() {
     if (balFilter === 'debt' && !isDebtor(balanceOf(c.id))) return false;
     if (balFilter === 'credit' && !hasCredit(balanceOf(c.id))) return false;
     if (!term) return true;
-    return [c.name, c.first_name, c.last_name, c.middle_name, c.phone, c.phone2, c.email]
+    return [c.name, c.first_name, c.last_name, c.phone, c.phone2, c.email]
       .some((v) => v && String(v).toLowerCase().includes(term));
   });
   const pageClients = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -111,7 +112,7 @@ export default function Clients() {
           <div className="empty"><b>{rows.length === 0 ? 'Пока нет клиентов' : 'Ничего не найдено'}</b>{rows.length === 0 ? 'Добавьте клиента — он появится в выборе при создании брони.' : 'Измените поиск или фильтр.'}</div>
         ) : (
           <table className="m-cards">
-            <thead><tr><th>№</th><th>Фамилия</th><th>Имя</th><th>Отчество</th><th>Телефон</th><th>Email</th><th>Баланс</th><th>Дата рожд.</th><th>Источник</th><th></th></tr></thead>
+            <thead><tr><th>№</th><th>Фамилия</th><th>Имя</th><th>Телефон</th><th>Email</th><th>Баланс</th><th>Дата рожд.</th><th>Источник</th><th></th></tr></thead>
             <tbody>
               {pageClients.map((c) => {
                 const bal = balanceOf(c.id); const debtor = isDebtor(bal);
@@ -120,7 +121,6 @@ export default function Clients() {
                     <td className="mono muted m-id">{c.id}</td>
                     <td><b onClick={() => setCardClient(c)} style={{ cursor: 'pointer', color: 'var(--accent)' }} title="Открыть карточку и историю">{c.last_name || '—'}</b>{c.category && c.category !== 'Обычный' && <span className={`badge ${c.category === 'Чёрный список' ? 'maintenance' : 'free'}`} style={{ marginLeft: 6 }}>{c.category === 'Чёрный список' ? 'ЧС' : c.category}</span>}</td>
                     <td>{c.first_name || '—'}</td>
-                    <td className="muted">{c.middle_name || '—'}</td>
                     <td className="mono">{c.phone || '—'}</td>
                     <td className="muted">{c.email || '—'}</td>
                     <td className="mono">{balanceCell(bal)}</td>
@@ -148,7 +148,6 @@ export default function Clients() {
             <div className="modal-body">
               <div className="field"><label>Фамилия</label><input value={form.last_name} onChange={set('last_name')} /></div>
               <div className="field"><label>Имя *</label><input value={form.first_name} onChange={set('first_name')} /></div>
-              <div className="field"><label>Отчество</label><input value={form.middle_name} onChange={set('middle_name')} /></div>
               <div className="field"><label>Категория</label><select value={form.category} onChange={set('category')}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></div>
               <div className="field"><label>Основной телефон</label><input value={form.phone} onChange={set('phone')} placeholder="+90 ..." /></div>
               <div className="field"><label>Доп. телефон</label><input value={form.phone2} onChange={set('phone2')} /></div>
@@ -161,7 +160,8 @@ export default function Clients() {
               <div className="field"><label>Паспорт выдан</label><input type="date" value={form.passport_issued || ''} onChange={set('passport_issued')} /></div>
               <div className="field"><label>Номер вод. удостоверения</label><input value={form.license_number} onChange={set('license_number')} /></div>
               <div className="field"><label>Вод. удв. выдано</label><input type="date" value={form.license_issued || ''} onChange={set('license_issued')} /></div>
-              <div className="field"><label>Страна</label><input value={form.country} onChange={set('country')} placeholder="Турция, Казахстан..." /></div>
+              <div className="field"><label>Гражданство</label><input value={form.country || ''} onChange={set('country')} placeholder="Турция, Казахстан..." /></div>
+              <div className="field"><label>Страна выдачи прав</label><input value={form.license_country || ''} onChange={set('license_country')} placeholder={form.country ? `пусто = ${form.country}` : 'если отличается от гражданства'} /></div>
               <div className="field full"><label>Примечание</label><textarea value={form.note} onChange={set('note')} /></div>
             </div>
             <div className="modal-foot"><button className="btn ghost" onClick={() => setForm(null)}>Отмена</button><button className="btn" onClick={save}>Сохранить</button></div>

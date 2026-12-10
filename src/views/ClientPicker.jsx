@@ -4,7 +4,7 @@ import { clients as clientsApi } from '../lib/api.js';
 const LIMIT = 25;
 
 function label(c) {
-  return [c.last_name, c.first_name, c.middle_name].filter(Boolean).join(' ') || c.name || '(без имени)';
+  return [c.last_name, c.first_name].filter(Boolean).join(' ') || c.name || '(без имени)';
 }
 function sub(c) {
   return [
@@ -28,7 +28,7 @@ export default function ClientPicker({ clients, value, onChange }) {
     if (!term) return clients.slice(0, LIMIT);
     const res = [];
     for (const c of clients) {
-      const hay = [c.last_name, c.first_name, c.middle_name, c.phone, c.phone2, c.email, c.passport_number, c.license_number, String(c.id)]
+      const hay = [c.last_name, c.first_name, c.phone, c.phone2, c.email, c.passport_number, c.license_number, String(c.id)]
         .filter(Boolean).join(' ').toLowerCase();
       if (hay.includes(term)) res.push(c);
       if (res.length > LIMIT) break;

@@ -47,7 +47,7 @@ export default function ClientCard({ client, rentals: allRentals, onClose, onCha
   const debt = Object.entries(bal).filter(([, v]) => v > 0);
   const credit = Object.entries(bal).filter(([, v]) => v < 0);
 
-  const fullName = [client.last_name, client.first_name, client.middle_name].filter(Boolean).join(' ') || client.name || '—';
+  const fullName = [client.last_name, client.first_name].filter(Boolean).join(' ') || client.name || '—';
 
   return (
     <div className="overlay">
@@ -85,11 +85,12 @@ export default function ClientCard({ client, rentals: allRentals, onClose, onCha
                 ['Доп. телефон', client.phone2 || '—'],
                 ['Email', client.email || '—'],
                 ['Дата рождения', client.birth_date ? fmtDate(client.birth_date) : '—'],
-                ['Страна', client.country || '—'],
+                ['Гражданство', client.country || '—'],
                 ['Паспорт', client.passport_number || '—'],
                 ['Паспорт выдан', client.passport_issued ? fmtDate(client.passport_issued) : '—'],
                 ['Вод. удостоверение', client.license_number || '—'],
                 ['Права выданы', client.license_issued ? fmtDate(client.license_issued) : '—'],
+                ['Страна выдачи прав', client.license_country || (client.country ? `${client.country} (как гражданство)` : '—')],
                 ['Скидка', client.discount ? `${client.discount}%` : '—'],
                 ['Источник', client.source || '—'],
               ].map(([label, val]) => (
