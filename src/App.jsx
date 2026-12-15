@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { supabase } from './lib/supabase.js';
-import { getStats, getNotifications, getMyProfile } from './lib/api.js';
+import { getNotifications, getMyProfile, rentals as rentalsApi, clients as clientsApi } from './lib/api.js';
+import { fleetStatus } from './lib/fleet.js';
+import FleetModal from './views/FleetModal.jsx';
+import BookingForm from './views/BookingForm.jsx';
 import { PermsContext, permsForRole } from './lib/perms.js';
 import Login from './views/Login.jsx';
 import ForcePasswordChange from './views/ForcePasswordChange.jsx';
@@ -36,7 +39,11 @@ export default function App() {
   const [tab, setTab] = useState(() => localStorage.getItem('fm_tab') || 'bookings');
 
   const switchTab = (t) => { setTab(t); localStorage.setItem('fm_tab', t); setMoreOpen(false); };
-  const [stats, setStats] = useState({ total: 0, out: 0, free: 0, reserved: 0, maintenance: 0 });
+  const [fleet, setFleet] = useState({ total: 0, out: [], free: [], maintenance: [], reserved: 0 });
+  const [fleetOpen, setFleetOpen] = useState(null); // 'free' | 'out'
+  const [allRentals, setAllRentals] = useState([]);
+  const [bookForm, setBookForm] = useState(null);
+  const [bookClients, setBookClients] = useState([]);
   const [cars, setCars] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -62,12 +69,14 @@ export default function App() {
 
   const refreshAll = useCallback(async () => {
     if (!session) return;
-    const [s, carsData, notes] = await Promise.all([
-      getStats(),
+    const [carsData, rentalsData, notes] = await Promise.all([
       supabase.from('cars').select('*').not('status', 'in', '(hidden,sold)').order('name').then(r => r.data || []),
+      rentalsApi.list(),
       getNotifications(),
     ]);
-    setStats(s);
+    // плитки и их списки — один расчёт (src/lib/fleet.js), цифра = длина списка
+    setFleet(fleetStatus(carsData, rentalsData, new Date().toISOString().slice(0, 10)));
+    setAllRentals(rentalsData);
     setCars(carsData);
     setNotifications(notes);
   }, [session]);
@@ -189,11 +198,11 @@ export default function App() {
 
       <div className="main">
         <div className="topbar">
-          <div className="chip"><div className="v">{stats.total}</div><div className="l">Всего машин</div></div>
-          <div className="chip out"><div className="v">{stats.out}</div><div className="l">В аренде</div></div>
-          {stats.reserved > 0 && <div className="chip"><div className="v">{stats.reserved}</div><div className="l">Броней</div></div>}
-          <div className="chip free"><div className="v">{stats.free}</div><div className="l">Свободно</div></div>
-          {stats.maintenance > 0 && <div className="chip"><div className="v">{stats.maintenance}</div><div className="l">На ремонте</div></div>}
+          <div className="chip"><div className="v">{fleet.total}</div><div className="l">Всего машин</div></div>
+          <button type="button" className="chip out clickable" onClick={() => setFleetOpen('out')} title="Показать машины в аренде"><div className="v">{fleet.out.length}</div><div className="l">В аренде ▸</div></button>
+          {fleet.reserved > 0 && <div className="chip"><div className="v">{fleet.reserved}</div><div className="l">Броней</div></div>}
+          <button type="button" className="chip free clickable" onClick={() => setFleetOpen('free')} title="Показать свободные машины"><div className="v">{fleet.free.length}</div><div className="l">Свободно ▸</div></button>
+          {fleet.maintenance.length > 0 && <div className="chip"><div className="v">{fleet.maintenance.length}</div><div className="l">На ремонте</div></div>}
 
           {/* Колокольчик */}
           <div ref={panelRef} className="notif-wrap" style={{ marginLeft: 'auto', position: 'relative' }}>
@@ -277,6 +286,19 @@ export default function App() {
           )}
         </>);
       })()}
+
+      {fleetOpen && (
+        <FleetModal kind={fleetOpen} fleet={fleet} onClose={() => setFleetOpen(null)}
+          onBook={async (carId) => {
+            setFleetOpen(null);
+            setBookClients(await clientsApi.list());
+            setBookForm({ car_id: carId, client_id: '', issued_at: new Date().toISOString().slice(0, 10), due_at: '', returned_at: '', amount: '', currency: 'EUR', paid: '', deposit: '', pickup_location: '', return_location: '', pickup_time: '', return_time: '', status: 'reserved', note: '' });
+          }} />
+      )}
+      {bookForm && (
+        <BookingForm initial={bookForm} cars={cars} clients={bookClients} rentals={allRentals}
+          onClose={() => setBookForm(null)} onSaved={async () => { setBookForm(null); await refreshAll(); }} />
+      )}
     </div>
    </PermsContext.Provider>
   );

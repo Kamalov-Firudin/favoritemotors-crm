@@ -51,6 +51,8 @@ body {
 .chip .l { font-size: 11px; color: var(--ink-soft); text-transform: uppercase; letter-spacing: .06em; }
 .chip.out .v { color: var(--accent); }
 .chip.free .v { color: var(--ok); }
+button.chip.clickable { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+button.chip.clickable:hover { border-color: var(--accent); }
 
 .content { padding: 24px 28px 60px; }
 .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
