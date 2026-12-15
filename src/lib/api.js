@@ -422,6 +422,25 @@ export const officeExpenses = {
 // ─── Касса (миграция 01.12.2026) ──────────────────────────────────────────
 // Кассы: Наличные $/€/₺, Банк ₺. Стартовые остатки меняет только админ (RLS).
 export const METHOD_BY_KIND = { cash: 'cash', bank: 'transfer', card: 'card', other: null };
+// Курсы валют по месяцам (fx_rates). Вводит вручную только админ (RLS), раз в месяц.
+// Если таблицы ещё нет (миграция не выполнена) — пустой список, отчёты работают без курса.
+export const fxRates = {
+  list: async () => {
+    const { data, error } = await supabase.from('fx_rates').select('month, usd_try, eur_try, source, updated_at, updated_by').order('month');
+    return error ? [] : data;
+  },
+  // month: 'YYYY-MM'; курсы — числа (сколько ₺ за 1 $ / 1 €) или null
+  save: async ({ month, usd_try, eur_try }) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    const row = { month: `${month}-01`, usd_try, eur_try, source: 'manual', updated_at: new Date().toISOString(), updated_by: user?.email || null };
+    const { data, error } = await supabase.from('fx_rates').upsert(row, { onConflict: 'month' }).select();
+    if (error) throw new Error(error.message);
+    if (!data?.length) throw new Error('Курс не сохранён: вводить курс может только администратор.');
+    await audit('update', 'fx_rates', null, `Курс ${month}: 1 $ = ${usd_try ?? '—'} ₺, 1 € = ${eur_try ?? '—'} ₺`);
+    return data[0];
+  },
+};
+
 export const cashAccounts = {
   list: () => q(supabase.from('cash_accounts').select('*').is('deleted_at', null).order('sort_order').order('id')),
   // Стартовый остаток после пересчёта денег: фиксируем сумму, когда и кем сверено.

@@ -8,6 +8,7 @@
 //   • Период, который ещё идёт, считается по сегодняшний день включительно.
 import { countsAsDebt } from './debt.js';
 import { earnedThrough, earnedBetween, rentalDaysIn, rentalTotalDays, isoAdd } from './cash.js';
+import { convert } from './fx.js';
 
 export const CURS = ['USD', 'EUR', 'TRY'];
 const add = (o, cur, v) => { if (v) o[cur] = (o[cur] || 0) + v; };
@@ -113,18 +114,52 @@ export function byCar(data, from, toRaw, today) {
   return out;
 }
 
-// Окупаемость машины с даты покупки по сегодня (только в валюте покупки; другие валюты — отдельно).
-export function payback(data, car, today) {
+// Окупаемость машины с даты покупки по сегодня в валюте покупки.
+// Прибыль в других валютах переводится помесячно по курсу того же месяца (fx_rates, курс ЦБ Турции).
+// Если курса за какой-то месяц нет — эта часть остаётся в `other`, а месяц попадает в `missingMonths`.
+export function payback(data, car, today, rates = []) {
   if (!car?.purchase_price || !car.purchase_currency) return null;
   const from = car.purchase_date || '2000-01-01';
   const to = car.status === 'sold' && car.sold_at ? minIso(today, car.sold_at) : today;
-  const s = summary(data, from, to, today, car.id);
   const cur = car.purchase_currency;
-  const profit = (s.earned[cur] || 0) - (s.carExpenses[cur] || 0);
   const price = Number(car.purchase_price);
-  const other = {};
-  for (const c of CURS) if (c !== cur && ((s.earned[c] || 0) || (s.carExpenses[c] || 0))) other[c] = { earned: s.earned[c] || 0, expenses: s.carExpenses[c] || 0 };
-  return { currency: cur, price, profit, left: Math.max(0, price - profit), pct: price ? Math.min(1, Math.max(0, profit / price)) : 0, other, since: car.purchase_date };
+  let profit = 0, converted = 0;
+  const other = {}, missingMonths = [];
+  // помесячно: прибыль машины (заработано − расходы) в каждой валюте
+  const start = from < '2000-02-01' ? firstActivity(data, car.id, to) : from;
+  for (const mo of monthsBetween(start, to)) {
+    const s = summary(data, maxIso(mo.from, from), minIso(mo.to, to), today, car.id);
+    for (const c of CURS) {
+      const p = (s.earned[c] || 0) - (s.carExpenses[c] || 0);
+      if (!p && !s.earned[c] && !s.carExpenses[c]) continue;
+      if (c === cur) { profit += p; continue; }
+      const v = convert(rates, mo.ym, p, c, cur);
+      if (v == null) {
+        other[c] ||= { earned: 0, expenses: 0 };
+        other[c].earned += s.earned[c] || 0; other[c].expenses += s.carExpenses[c] || 0;
+        if (!missingMonths.includes(mo.ym)) missingMonths.push(mo.ym);
+      } else { profit += v; converted += v; }
+    }
+  }
+  return { currency: cur, price, profit, converted, left: Math.max(0, price - profit), pct: price ? Math.min(1, Math.max(0, profit / price)) : 0, other, missingMonths, since: car.purchase_date };
+}
+function firstActivity(data, carId, to) {
+  let d = to;
+  for (const r of data.rentals || []) if (r.car_id === carId && r.issued_at && r.issued_at < d) d = r.issued_at;
+  for (const x of data.carExpenses || []) if (x.car_id === carId && x.date && x.date < d) d = x.date;
+  return d;
+}
+function monthsBetween(from, to) {
+  const out = [];
+  let [y, m] = from.slice(0, 7).split('-').map(Number);
+  for (;;) {
+    const f = new Date(Date.UTC(y, m - 1, 1)).toISOString().slice(0, 10);
+    if (f > to) break;
+    const t = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    out.push({ ym: f.slice(0, 7), from: f, to: t });
+    m += 1; if (m > 12) { m = 1; y += 1; }
+  }
+  return out;
 }
 
 // Месяцы: [{ ym, from, to, earned, carExpenses, officeExpenses, total, load, current }]
@@ -185,4 +220,35 @@ export function forward({ rentals }, today, months = 3, carId = null) {
     res.push({ ym: f.slice(0, 7), from, to: t, partial: i === 0, sums, days });
   }
   return res;
+}
+
+// Дни машины для полоски/календаря: 'paid' — в аренде и оплачен, 'unpaid' — в аренде, не оплачен,
+// 'free' — стояла, 'none' — машины ещё/уже не было в парке, 'future' — день ещё не наступил.
+// Оплата закрывает дни аренды по порядку (как в «не оплачено»).
+export function carDayStates({ rentals }, car, from, to, today) {
+  const states = [];
+  const inPark = (d) => (!car.purchase_date || d >= car.purchase_date) && !(car.status === 'sold' && car.sold_at && d > car.sold_at);
+  const mine = (rentals || []).filter((r) => r.car_id === car.id && countsAsDebt(r));
+  for (let d = from; d <= to; d = isoAdd(d, 1)) {
+    if (d > today) { states.push({ date: d, state: 'future' }); continue; }
+    if (!inPark(d)) { states.push({ date: d, state: 'none' }); continue; }
+    let st = 'free', rid = null;
+    for (const r of mine) {
+      if (!rentalDaysIn(r, d, d)) continue;
+      const paid = Math.min(Number(r.paid) || 0, Number(r.amount) || 0);
+      st = earnedThrough(r, d) <= paid ? 'paid' : 'unpaid';
+      rid = r.id;
+      break;
+    }
+    states.push({ date: d, state: st, rentalId: rid });
+  }
+  return states;
+}
+
+// «В среднем каждая машина была в аренде X дней из N» — понятная замена «272 / 390».
+export function fleetAverage(s, cars, from, toRaw, today) {
+  const to = effectiveTo(toRaw, today);
+  const periodDays = dayCount(from, to);
+  const count = (cars || []).filter((c) => carAvailableDays(c, from, to) > 0).length;
+  return { periodDays, carsCount: count, avgDays: count ? Math.round(s.daysRented / count) : 0 };
 }

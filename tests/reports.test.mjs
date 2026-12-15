@@ -76,3 +76,19 @@ ok('брони вперёд: сумма декабря + января по бр�
   assert.equal(dec + fw[1].sums.TRY, b);
 });
 console.log(`\nИтого проверок: ${n}`);
+
+// ── Инфографика (15.12.2026) ──
+import { carDayStates, fleetAverage } from '../src/lib/reports.js';
+{
+  const st = carDayStates(D, cars[0], '2026-12-01', '2026-12-31', T);
+  ok('дни Megan в декабре: 31 клетка', () => assert.equal(st.length, 31));
+  ok('оплачено 20 000 из 30 000 → 20 дней аренды (25.11–14.12) оплачены: 01–14.12 зелёные', () => assert.ok(st.slice(0, 14).every((x) => x.state === 'paid')));
+  ok('15.12 — первый неоплаченный день', () => assert.equal(st[14].state, 'unpaid'));
+  ok('после сегодня — будущее', () => assert.equal(st[15].state, 'future'));
+  const st2 = carDayStates(D, cars[2], '2026-11-01', '2026-11-30', T);
+  ok('проданная: после даты продажи — машины нет', () => assert.equal(st2[20].state, 'none'));
+  ok('проданная: до продажи и без аренды — стояла', () => assert.equal(st2[7].state, 'free'));
+  const fa = fleetAverage(nov, cars, '2026-11-01', '2026-11-30', T);
+  ok('в среднем: 17 дней аренды / 3 машины = 6 из 30', () => { assert.equal(fa.carsCount, 3); assert.equal(fa.avgDays, 6); assert.equal(fa.periodDays, 30); });
+}
+console.log(`Итого проверок: ${n}`);

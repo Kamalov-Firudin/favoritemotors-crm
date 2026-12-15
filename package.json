@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "lint": "eslint .",
-    "test": "node --test tests/cash.test.mjs tests/debt.test.mjs tests/pricing.test.mjs tests/fleet.test.mjs tests/reports.test.mjs",
+    "test": "node --test tests/cash.test.mjs tests/debt.test.mjs tests/pricing.test.mjs tests/fleet.test.mjs tests/reports.test.mjs tests/fx.test.mjs",
     "check": "npm run lint && npm test",
     "build": "npm run check && vite build",
     "build:nocheck": "vite build",

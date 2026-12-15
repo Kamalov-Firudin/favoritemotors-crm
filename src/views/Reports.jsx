@@ -1,54 +1,136 @@
-// src/views/Reports.jsx — раздел «Отчёты» (макет reports_mockup_v1, 15.12.2026).
-// Все расчёты — в src/lib/reports.js (покрыты тестами). Здесь только загрузка данных и вывод.
-// Телефон: списки — карточками (table.m-cards), денежные таблицы — прокрутка вбок с закреплённой первой колонкой.
+// src/views/Reports.jsx — «Отчёты» в виде инфографики (макет reports_mockup_v2, 15.12.2026).
+// Расчёты — src/lib/reports.js (покрыты тестами). Точные цифры — «Подробно (таблицы)» внизу (ReportsTables).
+// Телефон: блоки в одну колонку, карточки машин друг под другом, полоски дней сжимаются.
 import { useEffect, useMemo, useState } from 'react';
-import { rentals as rentalsApi, cars as carsApi, carExpenses as carExpApi, officeExpenses as offExpApi } from '../lib/api.js';
+import { rentals as rentalsApi, cars as carsApi, carExpenses as carExpApi, officeExpenses as offExpApi, fxRates as fxApi } from '../lib/api.js';
 import { fmtMoney, fmtDate } from '../lib/helpers.js';
-import { summary, byCar, payback, monthly, expenseCategories, forward, CURS } from '../lib/reports.js';
+import { summary, byCar, payback, monthly, expenseCategories, forward, carDayStates, fleetAverage, CURS } from '../lib/reports.js';
 import { monthRange, shiftMonth, localToday } from '../lib/cash.js';
+import ReportsTables from './ReportsTables.jsx';
+import FxModal from './FxModal.jsx';
+import { usePerms } from '../lib/perms.js';
 
 const SYM = { USD: '$', EUR: '€', TRY: '₺' };
-const GREEN = '#3B6D11', RED = 'var(--warn)';
+const CUR_MAIN_ORDER = ['TRY', 'USD', 'EUR'];
 const MONTHS = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
-const MONTHS_FULL = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
-const TABS = [['sum', 'Итог'], ['cars', 'По машинам'], ['months', 'По месяцам'], ['cats', 'Расходы по статьям'], ['fwd', 'Брони вперёд']];
+const MONTHS_FULL = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 const LOW_LOAD = 0.4;
 
 const pct = (x) => `${Math.round(x * 100)}%`;
-const money = (v, c, color) => (v ? <span style={{ color }}>{fmtMoney(v, c)}</span> : <span className="muted">—</span>);
-const multi = (o, colorFn) => {
-  const ks = CURS.filter((c) => o && o[c]);
-  if (!ks.length) return <span className="muted">—</span>;
-  return ks.map((c, i) => <span key={c} style={{ color: colorFn ? colorFn(o[c]) : undefined, whiteSpace: 'nowrap' }}>{i ? ' / ' : ''}{fmtMoney(o[c], c)}</span>);
-};
-const signColor = (v) => (v < 0 ? RED : undefined);
-const cursOf = (...objs) => CURS.filter((c) => objs.some((o) => o && o[c]));
+const whole = (m) => Math.round((m || 0) / 100).toLocaleString('ru-RU');          // 3280000 → «32 800»
+const big = (m, c) => `${whole(m)} ${SYM[c] || c}`;
+const cursIn = (...objs) => CUR_MAIN_ORDER.filter((c) => objs.some((o) => o && o[c]));
+const dayWord = (n) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? 'день' : a >= 2 && a <= 4 && (b < 12 || b > 14) ? 'дня' : 'дней'; };
+const carWord = (n) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? 'машина' : a >= 2 && a <= 4 && (b < 12 || b > 14) ? 'машины' : 'машин'; };
+const rentWord = (n) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? 'аренда' : a >= 2 && a <= 4 && (b < 12 || b > 14) ? 'аренды' : 'аренд'; };
 
-function Load({ v }) {
+// ── Малые блоки ──
+function CurSwitch({ curs, cur, setCur }) {
+  if (curs.length < 2) return null;
+  return <div className="ig-cur">{curs.map((c) => <button key={c} className={`btn sm ${c === cur ? '' : 'ghost'}`} onClick={() => setCur(c)}>{SYM[c]}</button>)}</div>;
+}
+
+// «Заработано → − расходы → = прибыль» полосами (одна валюта)
+function MoneyFlow({ rows, cur }) {
+  const max = Math.max(1, ...rows.map((r) => Math.abs(r.value || 0)));
+  let left = 1; // для «водопада»: расходы откладываются справа налево от заработанного
   return (
-    <div style={{ minWidth: 90 }}>
-      {pct(v)}{v < LOW_LOAD && <span className="badge maintenance" style={{ marginLeft: 6, fontSize: 10 }}>простой</span>}
-      <div style={{ height: 6, background: '#ece7dc', borderRadius: 3, marginTop: 4 }}>
-        <div style={{ width: pct(Math.min(1, v)), height: 6, borderRadius: 3, background: v < LOW_LOAD ? RED : 'var(--ok)' }} />
-      </div>
+    <div className="ig-flow">
+      {rows.map((r, i) => {
+        const w = Math.abs(r.value || 0) / max;
+        let style;
+        if (r.kind === 'minus') { left -= w; style = { left: pct(Math.max(0, left)), width: pct(w), background: 'var(--warn)' }; }
+        else if (r.kind === 'total') style = { left: 0, width: pct(Math.max(0, r.value) / max), background: r.value < 0 ? 'var(--warn)' : 'var(--ok)' };
+        else style = { left: 0, width: pct(w), background: 'var(--ok)' };
+        return (
+          <div key={i} className={`ig-flow-row ${r.kind === 'total' ? 'total' : ''}`}>
+            <span className={r.kind === 'minus' ? 'muted' : ''}>{r.label}</span>
+            <div className="ig-track">{r.value ? <div className="ig-seg" style={style} /> : null}</div>
+            <span className="ig-v" style={{ color: r.kind === 'minus' && r.value ? 'var(--warn)' : (r.kind === 'total' && r.value < 0 ? 'var(--warn)' : undefined) }}>{r.value ? big(r.value, cur) : '—'}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }
-function Kpi({ v, l, color }) {
-  return <div className="rep-kpi"><div className="v" style={{ color }}>{v}</div><div className="l">{l}</div></div>;
+
+function Ring({ value }) {
+  const C = 2 * Math.PI * 48;
+  return (
+    <svg className="ig-ring" viewBox="0 0 120 120" role="img" aria-label={`загрузка ${pct(value)}`}>
+      <circle cx="60" cy="60" r="48" fill="none" stroke="var(--ig-track)" strokeWidth="16" />
+      <circle cx="60" cy="60" r="48" fill="none" stroke={value < LOW_LOAD ? 'var(--warn)' : 'var(--ok)'} strokeWidth="16"
+        strokeDasharray={`${C * Math.min(1, value)} ${C}`} transform="rotate(-90 60 60)" />
+      <text x="60" y="60" textAnchor="middle" fontSize="26" fontWeight="800" fill="var(--ink)">{pct(value)}</text>
+      <text x="60" y="78" textAnchor="middle" fontSize="10" fill="var(--ink-soft)">загрузка</text>
+    </svg>
+  );
 }
 
-// CSV для Excel (разделитель «;», запятая в дробях, BOM — чтобы кириллица открылась правильно)
-function downloadCsv(name, rows) {
-  const esc = (v) => { const s = v == null ? '' : String(v); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const text = '﻿' + rows.map((r) => r.map(esc).join(';')).join('\r\n');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
-  a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+const STATE_TITLE = { paid: 'в аренде, оплачен', unpaid: 'в аренде, не оплачен', free: 'стояла', none: 'машины не было в парке', future: 'ещё не наступил' };
+function DayStrip({ days }) {
+  return (
+    <div className="ig-strip" style={{ gridTemplateColumns: `repeat(${days.length}, 1fr)` }}>
+      {days.map((d) => <i key={d.date} className={d.state} title={`${fmtDate(d.date)} — ${STATE_TITLE[d.state]}${d.rentalId ? ` · №${d.rentalId}` : ''}`} />)}
+    </div>
+  );
 }
-const num = (v) => (v ? (v / 100).toFixed(2).replace('.', ',') : '');
+function DayLegend() {
+  return (
+    <div className="ig-legend">
+      <span><i className="ig-sw paid" />в аренде, оплачен</span>
+      <span><i className="ig-sw unpaid" />в аренде, не оплачен</span>
+      <span><i className="ig-sw free" />стояла</span>
+    </div>
+  );
+}
 
+// Полосы по убыванию (статьи расходов, брони вперёд)
+function RankBars({ rows, cur, color = 'var(--accent)' }) {
+  const max = Math.max(1, ...rows.map((r) => r.value || 0));
+  return (
+    <div className="ig-rank">
+      {rows.map((r) => (
+        <div key={r.key} className="ig-rank-row" title={`${r.label}: ${fmtMoney(r.value, cur)}`}>
+          <span>{r.label}</span>
+          <div className="ig-track sm"><div className="ig-seg" style={{ left: 0, width: pct((r.value || 0) / max), background: color }} /></div>
+          <span className="ig-v">{r.value ? <>{whole(r.value)}{r.suffix || ''}</> : '—'}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function MonthBars({ months, cur, height = 170 }) {
+  const vals = months.map((m) => m.total[cur] || 0);
+  const max = Math.max(1, ...vals.map(Math.abs));
+  return (
+    <div className="ig-cols" style={{ height }}>
+      {months.map((m, i) => (
+        <div key={m.ym} className="ig-col" title={`${MONTHS_FULL[Number(m.ym.slice(5)) - 1]} ${m.ym.slice(0, 4)}: ${fmtMoney(vals[i], cur)}${m.current ? ' (месяц ещё идёт)' : ''}`}>
+          <em>{vals[i] ? Math.round(vals[i] / 100000) : ''}</em>
+          <b style={{ height: `${Math.max(vals[i] ? 3 : 0, Math.abs(vals[i]) / max * 100)}%`, background: vals[i] < 0 ? 'var(--warn)' : 'var(--ok)', opacity: m.current ? 0.45 : 1 }} />
+          <span>{MONTHS[Number(m.ym.slice(5)) - 1]}{m.current ? '*' : ''}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Calendar({ days }) {
+  const first = new Date(days[0].date + 'T00:00:00Z').getUTCDay(); // 0 = вс
+  const lead = (first + 6) % 7; // неделя с понедельника
+  return (
+    <div className="ig-cal">
+      {['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'].map((w) => <div key={w} className="w">{w}</div>)}
+      {Array.from({ length: lead }).map((_, i) => <div key={'e' + i} className="e" />)}
+      {days.map((d) => <div key={d.date} className={d.state} title={`${fmtDate(d.date)} — ${STATE_TITLE[d.state]}${d.rentalId ? ` · №${d.rentalId}` : ''}`}>{Number(d.date.slice(8))}</div>)}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────
 export default function Reports() {
   const today = localToday();
   const [data, setData] = useState(null);
@@ -56,17 +138,22 @@ export default function Reports() {
   const [per, setPer] = useState('prev');
   const [range, setRange] = useState(() => monthRange(shiftMonth(today.slice(0, 7), -1)));
   const [carId, setCarId] = useState('');
-  const [tab, setTab] = useState('sum');
-  const [chartCur, setChartCur] = useState('TRY');
-  const [openUnpaid, setOpenUnpaid] = useState(false);
+  const [cur, setCur] = useState('TRY');
+  const [monthCur, setMonthCur] = useState('TRY');
+  const [showTables, setShowTables] = useState(false);
+  const [showDebts, setShowDebts] = useState(false);
+  const [fxOpen, setFxOpen] = useState(false);
+  const { role } = usePerms();
+  const isAdmin = role === 'admin';
 
   useEffect(() => {
     let alive = true;
-    Promise.all([rentalsApi.list(), carsApi.list(), carExpApi.listAll(), offExpApi.list()])
-      .then(([rentals, cars, carExpenses, officeExpenses]) => { if (alive) setData({ rentals, cars, carExpenses, officeExpenses }); })
+    Promise.all([rentalsApi.list(), carsApi.list(), carExpApi.listAll(), offExpApi.list(), fxApi.list()])
+      .then(([rentals, cars, carExpenses, officeExpenses, rates]) => { if (alive) setData({ rentals, cars, carExpenses, officeExpenses, rates }); })
       .catch((e) => alive && setErr(String(e.message || e)));
     return () => { alive = false; };
   }, []);
+  const reloadRates = async () => { const rates = await fxApi.list(); setData((d) => ({ ...d, rates })); };
 
   const pick = (p) => {
     setPer(p);
@@ -78,69 +165,73 @@ export default function Reports() {
   const { from, to } = range;
   const cid = carId ? Number(carId) : null;
   const car = data?.cars.find((c) => c.id === cid) || null;
+  const toEff = to > today ? today : to;
+  const longPeriod = (Date.parse(toEff) - Date.parse(from)) / 86400000 > 62;
 
   const rep = useMemo(() => {
-    if (!data || !from || !to || from > to) return null;
+    if (!data || !from || !to || from > to || from > today) return null;
+    const sum = summary(data, from, to, today, cid);
     return {
-      sum: summary(data, from, to, today, cid),
-      cars: byCar(data, from, to, today),
+      sum,
+      avg: fleetAverage(sum, cid ? data.cars.filter((c) => c.id === cid) : data.cars, from, to, today),
+      cars: cid ? [] : byCar(data, from, to, today),
       months: monthly(data, today, 12, cid),
       cats: expenseCategories(data, from, to, today, cid),
       fwd: forward(data, today, 3, cid),
-      pay: car ? payback(data, car, today) : null,
+      pay: car ? payback(data, car, today, data.rates) : null,
+      days: car && !longPeriod ? carDayStates(data, car, from, toEff, today) : null,
+      carDays: !cid && !longPeriod ? Object.fromEntries(data.cars.map((c) => [c.id, carDayStates(data, c, from, toEff, today)])) : null,
     };
-  }, [data, from, to, cid, today, car]);
+  }, [data, from, to, cid, today, car, longPeriod, toEff]);
 
-  if (err) return <div className="card" style={{ padding: 16, color: RED }}>Не удалось загрузить данные: {err}</div>;
+  // месяцы для курсов: от первой аренды / покупки машины до текущего, новые сверху
+  const fxMonths = (() => {
+    if (!data) return [];
+    let first = today.slice(0, 7);
+    for (const r of data.rentals) if (r.issued_at && r.issued_at.slice(0, 7) < first) first = r.issued_at.slice(0, 7);
+    for (const c of data.cars) if (c.purchase_date && c.purchase_date.slice(0, 7) < first) first = c.purchase_date.slice(0, 7);
+    const out = []; for (let ym = today.slice(0, 7); ym >= first; ym = shiftMonth(ym, -1)) out.push(ym);
+    return out;
+  })();
+  const prevYm = shiftMonth(today.slice(0, 7), -1);
+  const prevRateMissing = data && !(data.rates || []).some((x) => String(x.month).slice(0, 7) === prevYm);
+
+  if (err) return <div className="card" style={{ padding: 16, color: 'var(--warn)' }}>Не удалось загрузить данные: {err}</div>;
   if (!data) return <div className="card muted" style={{ padding: 16 }}>Загрузка отчётов…</div>;
 
   const periodTitle = (() => {
     if (from.slice(0, 7) === to.slice(0, 7) && from.endsWith('-01') && to === monthRange(from.slice(0, 7)).to) {
       const [y, m] = from.split('-'); return `${MONTHS_FULL[Number(m) - 1]} ${y}`;
     }
+    if (from.endsWith('-01-01') && to.endsWith('-12-31') && from.slice(0, 4) === to.slice(0, 4)) return `${from.slice(0, 4)} год`;
     return `${fmtDate(from)} – ${fmtDate(to)}`;
   })();
   const running = to > today;
   const s = rep?.sum;
 
-  const exportCsv = () => {
-    if (!rep) return;
-    const name = `otchet_${tab}_${from}_${to}${car ? '_' + car.name.replace(/\s+/g, '-') : ''}.csv`;
-    if (tab === 'cars') {
-      const rows = [['Машина', 'Госномер', 'Дней в аренде', 'Дней в парке', 'Загрузка %', ...CURS.flatMap((c) => [`Заработано ${c}`, `Расходы ${c}`, `Прибыль ${c}`])]];
-      for (const x of rep.cars) rows.push([x.car.name, x.car.plate || '', x.days, x.avail, Math.round(x.load * 100), ...CURS.flatMap((c) => [num(x.earned[c]), num(x.expenses[c]), num(x.profit[c])])]);
-      return downloadCsv(name, rows);
-    }
-    if (tab === 'months') {
-      const rows = [['Месяц', 'Загрузка %', ...CURS.flatMap((c) => [`Заработано ${c}`, `Расходы машин ${c}`, `Расходы офиса ${c}`, `Прибыль ${c}`])]];
-      for (const m of rep.months) rows.push([m.ym, Math.round(m.load * 100), ...CURS.flatMap((c) => [num(m.earned[c]), num(m.carExpenses[c]), num(m.officeExpenses[c]), num(m.total[c])])]);
-      return downloadCsv(name, rows);
-    }
-    if (tab === 'cats') {
-      const rows = [['Статья', 'Чей расход', ...CURS]];
-      for (const c of rep.cats) rows.push([c.category, c.kind === 'car' ? 'машины' : 'офис', ...CURS.map((k) => num(c.sums[k]))]);
-      return downloadCsv(name, rows);
-    }
-    if (tab === 'fwd') {
-      const rows = [['Месяц', 'С', 'По', 'Дней', ...CURS]];
-      for (const f of rep.fwd) rows.push([f.ym, f.from, f.to, f.days, ...CURS.map((k) => num(f.sums[k]))]);
-      return downloadCsv(name, rows);
-    }
-    const rows = [['Строка', ...CURS],
-      ['Заработано', ...CURS.map((c) => num(s.earned[c]))],
-      ['из них не оплачено', ...CURS.map((c) => num(s.unpaid[c]))],
-      ['Расходы машин', ...CURS.map((c) => num(s.carExpenses[c]))],
-      ['Прибыль машин', ...CURS.map((c) => num(s.carProfit[c]))]];
-    if (!car) rows.push(['Расходы офиса', ...CURS.map((c) => num(s.officeExpenses[c]))], ['Общая прибыль', ...CURS.map((c) => num(s.total[c]))]);
-    rows.push([], ['Аренда', 'Машина', 'Клиент', 'С', 'По', 'Дней в периоде', 'Заработано в периоде', 'Валюта', 'Не оплачено']);
-    for (const r of s.rentalRows) rows.push([r.rental.id, r.rental.car_name || '', r.rental.client_name || '', r.rental.issued_at, r.rental.returned_at || r.rental.due_at || '', r.days, num(r.earned), r.rental.currency, num(r.unpaid)]);
-    return downloadCsv(name, rows);
-  };
+  // валюты, которые есть в периоде; основная — первая из ₺ / $ / €
+  const curs = s ? cursIn(s.earned, s.carExpenses, s.officeExpenses) : [];
+  const c1 = curs.includes(cur) ? cur : (curs[0] || 'TRY');
+  const profitObj = s ? (car ? s.carProfit : s.total) : {};
 
-  const showCurs = s ? cursOf(s.earned, s.carExpenses, s.officeExpenses) : [];
+  const flowRows = s ? [
+    { label: 'Заработано', value: s.earned[c1] || 0 },
+    ...(car
+      ? Object.entries(s.carExpensesByCat).filter(([, v]) => v[c1]).map(([k, v]) => ({ label: `− ${k}`, value: v[c1], kind: 'minus' }))
+      : [{ label: '− расходы машин', value: s.carExpenses[c1] || 0, kind: 'minus' }, { label: '− расходы офиса', value: s.officeExpenses[c1] || 0, kind: 'minus' }]),
+    { label: '= Прибыль', value: profitObj[c1] || 0, kind: 'total' },
+  ] : [];
+
+  const unpaidCurs = s ? cursIn(s.unpaid) : [];
+  const monthCurs = rep ? cursIn(...rep.months.map((m) => m.earned), ...rep.months.map((m) => m.carExpenses)) : [];
+  const mc = monthCurs.includes(monthCur) ? monthCur : (monthCurs[0] || 'TRY');
+  const catCurs = rep ? cursIn(...rep.cats.map((c) => c.sums)) : [];
+  const catMain = catCurs[0];
+  const fwdCurs = rep ? cursIn(...rep.fwd.map((f) => f.sums)) : [];
+  const fwdMain = fwdCurs[0];
 
   return (
-    <div className="reports">
+    <div className="reports ig">
       {/* ── Период и машина ── */}
       <div className="rep-bar">
         {[['cur', 'Этот месяц'], ['prev', 'Прошлый месяц'], ['year', 'Этот год']].map(([k, l]) => (
@@ -152,210 +243,211 @@ export default function Reports() {
           <input type="date" value={to} onChange={(e) => { setPer('custom'); setRange({ from, to: e.target.value }); }} />
         </span>
         <select value={carId} onChange={(e) => setCarId(e.target.value)}>
-          <option value="">Все машины</option>
+          <option value="">Весь парк</option>
           {data.cars.map((c) => <option key={c.id} value={c.id}>{c.name}{c.plate ? ` · ${c.plate}` : ''}{c.status === 'sold' ? ' (продана)' : ''}</option>)}
         </select>
-        <button className="btn ghost sm" onClick={exportCsv} title="Скачать таблицу текущей вкладки для Excel">⇩ Excel</button>
+        {isAdmin && <button className="btn ghost sm" onClick={() => setFxOpen(true)}>💱 Курсы валют</button>}
       </div>
-
-      <div className="rep-tabs">
-        {TABS.filter(([k]) => !(car && k === 'cars')).map(([k, l]) => (
-          <button key={k} className={`btn sm ${tab === k ? '' : 'ghost'}`} onClick={() => setTab(k)}>{l}</button>
-        ))}
-        {car && <button className="btn ghost sm" onClick={() => setCarId('')}>× {car.name}</button>}
-      </div>
-
-      {!rep ? <div className="card muted" style={{ padding: 16 }}>Проверьте даты периода.</div> : (<>
-
-      {/* ── Итог / отчёт по машине ── */}
-      {tab === 'sum' && (<>
-        <h3 className="rep-h">{car ? `${car.name}${car.plate ? ' · ' + car.plate : ''} · ` : 'Итог · '}{periodTitle}{running && <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}> · по сегодня, {fmtDate(today)}</span>}</h3>
-
-        <div className="rep-kpis">
-          <Kpi v={`${s.daysRented} / ${s.daysAvailable}`} l={car ? 'Дней в аренде / в парке' : 'Дней в аренде / всего'} />
-          <Kpi v={pct(s.load)} l={car ? `Загрузка · ${Math.max(0, s.daysAvailable - s.daysRented)} дн простоя` : 'Загрузка парка'} color={s.load < LOW_LOAD ? RED : undefined} />
-          <Kpi v={s.rentalsCount} l={`Аренд · средний срок ${s.avgLength ? s.avgLength.toFixed(1) : 0} дн`} />
-          <Kpi v={car ? multi(Object.fromEntries(Object.entries(s.earned).map(([c, v]) => [c, s.daysRented ? Math.round(v / s.daysRented) : 0]))) : (rep.cars.filter((x) => x.load < LOW_LOAD).length)}
-            l={car ? 'Средняя цена за день' : `Машин в простое (< ${LOW_LOAD * 100}%)`} />
+      {isAdmin && prevRateMissing && (
+        <div className="ig-remind" onClick={() => setFxOpen(true)}>
+          Введите курс $ и € за {MONTHS_FULL[Number(prevYm.slice(5)) - 1].toLowerCase()} — нужен для окупаемости машин. <b>Ввести ▸</b>
         </div>
+      )}
+      {fxOpen && <FxModal months={fxMonths} rates={data.rates} onClose={() => setFxOpen(false)} onSaved={reloadRates} />}
 
-        <div className="card rep-scroll" style={{ marginTop: 10 }}>
-          <table>
-            <thead><tr><th className="rep-y">{fmtDate(from)} – {fmtDate(running ? today : to)}</th>{(showCurs.length ? showCurs : ['TRY']).map((c) => <th key={c} className="rep-y num">{SYM[c]}</th>)}</tr></thead>
-            <tbody>
-              <tr><td><b>Заработано</b> <span className="muted" style={{ fontSize: 12 }}>(по дням аренды)</span></td>{showCurs.map((c) => <td key={c} className="num">{money(s.earned[c], c, GREEN)}</td>)}</tr>
-              <tr style={{ cursor: s.unpaidRows.length ? 'pointer' : 'default' }} onClick={() => s.unpaidRows.length && setOpenUnpaid(!openUnpaid)}>
-                <td className="muted">&nbsp;&nbsp;из них не оплачено{s.unpaidRows.length ? (openUnpaid ? ' ▾' : ' ▸') : ''}</td>{showCurs.map((c) => <td key={c} className="num">{money(s.unpaid[c], c, RED)}</td>)}
-              </tr>
-              {openUnpaid && s.unpaidRows.map((r) => (
-                <tr key={'u' + r.rental.id}><td colSpan={showCurs.length + 1} style={{ fontSize: 12.5, background: '#faf7f0' }}>
-                  №{r.rental.id} · {r.rental.car_name} · {r.rental.client_name || ''} · {fmtDate(r.rental.issued_at)}–{fmtDate(r.rental.returned_at || r.rental.due_at)} · не оплачено за этот период <b style={{ color: RED }}>{fmtMoney(r.unpaid, r.rental.currency)}</b>
-                </td></tr>
-              ))}
-              {car ? Object.entries(s.carExpensesByCat).map(([cat, sums]) => (
-                <tr key={cat}><td>− {cat}</td>{showCurs.map((c) => <td key={c} className="num">{money(sums[c], c, RED)}</td>)}</tr>
-              )) : <tr><td><b>− Расходы машин</b></td>{showCurs.map((c) => <td key={c} className="num">{money(s.carExpenses[c], c, RED)}</td>)}</tr>}
-              <tr className={car ? 'rep-total' : ''}><td><b>= Прибыль {car ? '' : 'машин'}</b></td>{showCurs.map((c) => <td key={c} className="num" style={{ color: signColor(s.carProfit[c]) }}><b>{s.carProfit[c] ? fmtMoney(s.carProfit[c], c) : '—'}</b></td>)}</tr>
-              {!car && <>
-                <tr><td><b>− Расходы офиса</b></td>{showCurs.map((c) => <td key={c} className="num">{money(s.officeExpenses[c], c, RED)}</td>)}</tr>
-                <tr className="rep-total"><td>= Общая прибыль</td>{showCurs.map((c) => <td key={c} className="num" style={{ color: signColor(s.total[c]) }}>{s.total[c] ? fmtMoney(s.total[c], c) : '—'}</td>)}</tr>
-              </>}
-            </tbody>
-          </table>
+      {!rep ? <div className="card muted" style={{ padding: 16 }}>{from > today ? 'Этот период ещё не начался — смотрите «Брони вперёд» в таблицах.' : 'Проверьте даты периода.'}</div> : (<>
+
+      <h2 className="ig-title">
+        {car ? <>{car.name}{car.plate ? <span className="muted mono"> · {car.plate}</span> : null}</> : periodTitle}
+        <small> · {car ? periodTitle : 'весь парк'}{running ? `, по ${fmtDate(today)}` : ''}</small>
+      </h2>
+      {car && <button className="btn ghost sm" style={{ marginBottom: 10 }} onClick={() => setCarId('')}>← Весь парк</button>}
+
+      {/* ── Крупные цифры машины ── */}
+      {car && (
+        <div className="ig-kpis">
+          <div className="ig-kpi"><div className="v">{cursIn(profitObj).length ? cursIn(profitObj).map((c, i) => <span key={c} style={{ color: profitObj[c] < 0 ? 'var(--warn)' : 'var(--ok)' }}>{i ? ' / ' : ''}{big(profitObj[c], c)}</span>) : '—'}</div><div className="l">Прибыль</div></div>
+          <div className="ig-kpi"><div className="v">{s.daysRented} из {s.daysAvailable}</div><div className="l">Дней в аренде</div></div>
+          <div className="ig-kpi"><div className="v" style={{ color: s.load < LOW_LOAD ? 'var(--warn)' : undefined }}>{pct(s.load)}</div><div className="l">Загрузка · {Math.max(0, s.daysAvailable - s.daysRented)} {dayWord(Math.max(0, s.daysAvailable - s.daysRented))} стояла</div></div>
+          <div className="ig-kpi"><div className="v">{cursIn(s.earned).length && s.daysRented ? cursIn(s.earned).map((c, i) => <span key={c}>{i ? ' / ' : ''}{big(Math.round(s.earned[c] / s.daysRented), c)}</span>) : '—'}</div><div className="l">Средняя цена за день</div></div>
         </div>
-        {showCurs.length === 0 && <div className="muted" style={{ marginTop: 8 }}>За этот период нет ни аренд, ни расходов.</div>}
+      )}
 
-        {car && rep.pay && (
-          <div className="card rep-scroll" style={{ marginTop: 10 }}>
-            <table>
-              <thead><tr><th>Окупаемость {rep.pay.since ? `с ${fmtDate(rep.pay.since)}` : '(дата покупки не указана — за всё время)'}</th><th className="num">{SYM[rep.pay.currency]}</th></tr></thead>
-              <tbody>
-                <tr><td>Цена покупки</td><td className="num">{fmtMoney(rep.pay.price, rep.pay.currency)}</td></tr>
-                <tr><td>Прибыль с покупки (только в {SYM[rep.pay.currency]})</td><td className="num" style={{ color: signColor(rep.pay.profit) || GREEN }}>{fmtMoney(rep.pay.profit, rep.pay.currency)}</td></tr>
-                <tr className="rep-total"><td>{rep.pay.left ? 'Осталось окупить' : 'Окупилась'}</td><td className="num">{rep.pay.left ? `${fmtMoney(rep.pay.left, rep.pay.currency)} · ${pct(rep.pay.pct)}` : '✓ 100%'}</td></tr>
-                {Object.entries(rep.pay.other).map(([c, o]) => (
-                  <tr key={c}><td className="muted" style={{ fontSize: 12.5 }}>В {SYM[c]} отдельно (в окупаемость не входит): заработано {fmtMoney(o.earned, c)}, расходы {fmtMoney(o.expenses, c)}</td><td className="num muted">{fmtMoney(o.earned - o.expenses, c)}</td></tr>
+      <div className={`ig-grid ${car ? 'two' : 'hero'}`}>
+        {/* ── Деньги ── */}
+        <section className="card ig-card">
+          <h3>{car ? 'Деньги машины' : 'Сколько заработали'}</h3>
+          {!car && (
+            <div className="ig-hero">
+              {cursIn(profitObj).length === 0 ? <div className="muted">За этот период нет ни аренд, ни расходов.</div> :
+                cursIn(profitObj).map((c, i) => (
+                  <div key={c}>
+                    <div className={`ig-big ${i ? 'sm' : ''}`} style={{ color: profitObj[c] < 0 ? 'var(--warn)' : 'var(--ok)' }}>{whole(profitObj[c])} <span>{SYM[c]}</span></div>
+                    <div className="ig-lbl">{i ? (c === 'USD' ? 'в долларах' : c === 'EUR' ? 'в евро' : 'в лирах') : `общая прибыль ${c === 'TRY' ? 'в лирах' : c === 'USD' ? 'в долларах' : 'в евро'}`}</div>
+                  </div>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {car?.status === 'sold' && <div className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>Продана {fmtDate(car.sold_at)}{car.sale_price ? ` за ${fmtMoney(car.sale_price, car.sale_currency)}` : ''} — деньги инвестора, в прибыль не входят.</div>}
-
-        <h3 className="rep-h">Аренды в периоде · {s.rentalRows.length}</h3>
-        <div className="card">
-          {s.rentalRows.length === 0 ? <div className="empty"><b>Аренд в этом периоде нет</b></div> : (
-            <table className="m-cards">
-              <thead><tr><th>Аренда</th>{!car && <th>Машина</th>}<th>Клиент</th><th>Даты</th><th className="num">Дней в периоде</th><th className="num">Заработано</th><th className="num">Не оплачено</th></tr></thead>
-              <tbody>{s.rentalRows.map((r) => (
-                <tr key={r.rental.id}>
-                  <td className="mono"><b>№{r.rental.id}</b></td>
-                  {!car && <td>{r.rental.car_name || '—'}</td>}
-                  <td>{r.rental.client_name || '—'}</td>
-                  <td className="mono">{fmtDate(r.rental.issued_at)} – {fmtDate(r.rental.returned_at || r.rental.due_at)}</td>
-                  <td className="num">{r.days} из {r.totalDays}</td>
-                  <td className="num">{money(r.earned, r.rental.currency, GREEN)}</td>
-                  <td className="num">{money(r.unpaid, r.rental.currency, RED)}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-          )}
-        </div>
-      </>)}
-
-      {/* ── По машинам ── */}
-      {tab === 'cars' && (<>
-        <h3 className="rep-h">По машинам · {periodTitle}<span className="muted" style={{ fontWeight: 400, fontSize: 13 }}> · нажмите на машину, чтобы открыть её отчёт</span></h3>
-        <div className="card">
-          {rep.cars.length === 0 ? <div className="empty"><b>Нет машин в этом периоде</b></div> : (
-            <table className="m-cards">
-              <thead><tr><th>Машина</th><th className="num">Дней</th><th>Загрузка</th><th className="num">Заработано</th><th className="num">Расходы</th><th className="num">Прибыль</th><th className="num">В день</th></tr></thead>
-              <tbody>{rep.cars.map((x) => (
-                <tr key={x.car.id} style={{ cursor: 'pointer' }} onClick={() => { setCarId(String(x.car.id)); setTab('sum'); window.scrollTo?.(0, 0); }}>
-                  <td><b>{x.car.name}</b>{x.car.plate ? <span className="muted mono"> · {x.car.plate}</span> : null}{x.car.status === 'sold' && <span className="badge sold" style={{ marginLeft: 6 }}>продана</span>}</td>
-                  <td className="num">{x.days} из {x.avail}</td>
-                  <td><Load v={x.load} /></td>
-                  <td className="num">{multi(x.earned, () => GREEN)}</td>
-                  <td className="num">{multi(x.expenses, () => RED)}</td>
-                  <td className="num"><b>{multi(x.profit, signColor)}</b></td>
-                  <td className="num">{multi(x.perDay)}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-          )}
-        </div>
-        <div className="rep-hint">Сортировка — по загрузке. «Простой» — загрузка ниже {LOW_LOAD * 100}%. Если доход и расходы в разных валютах, прибыль показана по каждой: «210 $ / −12 000 ₺».</div>
-      </>)}
-
-      {/* ── По месяцам ── */}
-      {tab === 'months' && (() => {
-        const curs = cursOf(...rep.months.map((m) => m.earned), ...rep.months.map((m) => m.carExpenses));
-        const cur = curs.includes(chartCur) ? chartCur : (curs[0] || 'TRY');
-        const vals = rep.months.map((m) => m.total[cur] || 0);
-        const maxAbs = Math.max(1, ...vals.map(Math.abs));
-        return (<>
-          <h3 className="rep-h">По месяцам · {car ? car.name + ' · ' : ''}{car ? 'прибыль машины' : 'общая прибыль'} за 12 месяцев</h3>
-          <div className="card" style={{ padding: '12px 14px' }}>
-            <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
-              {curs.map((c) => <button key={c} className={`btn sm ${c === cur ? '' : 'ghost'}`} onClick={() => setChartCur(c)}>{SYM[c]}</button>)}
             </div>
-            <div className="rep-chart">
-              {rep.months.map((m, i) => (
-                <div key={m.ym} className="col" title={`${m.ym}: ${fmtMoney(vals[i], cur)}`}>
-                  <div className="val">{vals[i] ? Math.round(vals[i] / 100).toLocaleString('ru') : ''}</div>
-                  <div className="b" style={{ height: `${Math.max(2, Math.abs(vals[i]) / maxAbs * 100)}%`, background: vals[i] < 0 ? RED : 'var(--ok)', opacity: m.current ? 0.5 : 1 }} />
-                  <div className="m">{MONTHS[Number(m.ym.slice(5)) - 1]}{m.current ? '*' : ''}</div>
-                </div>
+          )}
+          {curs.length > 0 && <>
+            <div className="ig-cur-row"><span className="muted">{car ? 'Валюта:' : 'Откуда прибыль:'}</span><CurSwitch curs={curs} cur={c1} setCur={setCur} />{curs.length < 2 && <b>{SYM[c1]}</b>}</div>
+            <MoneyFlow rows={flowRows} cur={c1} />
+          </>}
+          {unpaidCurs.length > 0 && (
+            <div className="ig-note warn" onClick={() => setShowDebts(!showDebts)}>
+              ⚠ Клиенты ещё должны за этот период: <b>{unpaidCurs.map((c) => big(s.unpaid[c], c)).join(' · ')}</b> ({s.unpaidRows.length} {rentWord(s.unpaidRows.length)}) — {showDebts ? 'скрыть' : 'нажмите, чтобы увидеть кто'}
+            </div>
+          )}
+          {showDebts && (
+            <div className="ig-list">
+              {s.unpaidRows.map((r) => (
+                <div key={r.rental.id}><span><b>№{r.rental.id}</b> · {r.rental.client_name || '—'}{!car && <> · {r.rental.car_name}</>}</span><span className="mono" style={{ color: 'var(--warn)' }}>{fmtMoney(r.unpaid, r.rental.currency)}</span></div>
               ))}
             </div>
-            <div className="muted" style={{ fontSize: 11.5 }}>* текущий месяц — по сегодня, он ещё идёт.</div>
-          </div>
-          <div className="card rep-scroll" style={{ marginTop: 10 }}>
-            <table>
-              <thead><tr><th>Месяц</th><th className="num">Загрузка</th>{curs.map((c) => <th key={c} className="num">Заработано {SYM[c]}</th>)}{curs.map((c) => <th key={'e' + c} className="num">Расходы {SYM[c]}</th>)}{curs.map((c) => <th key={'p' + c} className="num">Прибыль {SYM[c]}</th>)}</tr></thead>
-              <tbody>{rep.months.slice().reverse().map((m) => {
-                const exp = {}; for (const c of curs) exp[c] = (m.carExpenses[c] || 0) + (car ? 0 : (m.officeExpenses[c] || 0));
-                return (
-                  <tr key={m.ym}>
-                    <td><b>{MONTHS_FULL[Number(m.ym.slice(5)) - 1]} {m.ym.slice(0, 4)}</b>{m.current && <span className="muted" style={{ fontSize: 12 }}> · пока</span>}</td>
-                    <td className="num">{pct(m.load)}</td>
-                    {curs.map((c) => <td key={c} className="num">{money(m.earned[c], c, GREEN)}</td>)}
-                    {curs.map((c) => <td key={'e' + c} className="num">{money(exp[c], c, RED)}</td>)}
-                    {curs.map((c) => <td key={'p' + c} className="num" style={{ color: signColor(m.total[c]) }}><b>{m.total[c] ? fmtMoney(m.total[c], c) : '—'}</b></td>)}
-                  </tr>
-                );
-              })}</tbody>
-            </table>
-          </div>
-          {!car && <div className="rep-hint">Расходы и прибыль здесь — с учётом расходов офиса.</div>}
-        </>);
-      })()}
+          )}
+        </section>
 
-      {/* ── Расходы по статьям ── */}
-      {tab === 'cats' && (() => {
-        const curs = cursOf(...rep.cats.map((c) => c.sums));
-        const main = curs.includes('TRY') ? 'TRY' : curs[0];
-        const tot = rep.cats.reduce((a, c) => a + (c.sums[main] || 0), 0);
-        const rows = rep.cats.slice().sort((a, b) => (b.sums[main] || 0) - (a.sums[main] || 0));
-        return (<>
-          <h3 className="rep-h">Расходы по статьям · {car ? car.name + ' · ' : ''}{periodTitle}</h3>
-          <div className="card rep-scroll">
-            {rows.length === 0 ? <div className="empty"><b>Расходов за период нет</b></div> : (
-              <table>
-                <thead><tr><th>Статья</th>{curs.map((c) => <th key={c} className="num">{SYM[c]}</th>)}{main && <th>Доля в {SYM[main]}</th>}</tr></thead>
-                <tbody>{rows.map((c) => (
-                  <tr key={c.kind + c.category}>
-                    <td>{c.category} <span className="muted" style={{ fontSize: 12 }}>· {c.kind === 'car' ? 'машины' : 'офис'}</span></td>
-                    {curs.map((k) => <td key={k} className="num">{money(c.sums[k], k, RED)}</td>)}
-                    {main && <td style={{ minWidth: 110 }}>{tot ? pct((c.sums[main] || 0) / tot) : '—'}<div style={{ height: 6, background: '#ece7dc', borderRadius: 3, marginTop: 4 }}><div style={{ height: 6, borderRadius: 3, background: 'var(--accent)', width: tot ? pct((c.sums[main] || 0) / tot) : 0 }} /></div></td>}
-                  </tr>
-                ))}</tbody>
-              </table>
+        {/* ── Загрузка (парк) / календарь (машина) ── */}
+        {!car ? (
+          <section className="card ig-card">
+            <h3>Насколько загружен парк</h3>
+            <div className="ig-ringbox">
+              <Ring value={s.load} />
+              <div className="ig-ringtxt">
+                <div>В среднем каждая машина была в аренде <b>{rep.avg.avgDays} {dayWord(rep.avg.avgDays)} из {rep.avg.periodDays}</b></div>
+                <div className="muted" style={{ fontSize: 12.5, marginTop: 6 }}>
+                  {rep.avg.carsCount} {carWord(rep.avg.carsCount)} · {s.rentalsCount} {rentWord(s.rentalsCount)}{s.rentalsCount ? <> · клиент брал машину в среднем на <b>{Math.round(s.avgLength)}</b> {dayWord(Math.round(s.avgLength))}</> : null}
+                </div>
+                {rep.cars.filter((x) => x.load < LOW_LOAD).length > 0 && (
+                  <div style={{ marginTop: 8, color: 'var(--warn)' }}><b>{rep.cars.filter((x) => x.load < LOW_LOAD).length}</b> {carWord(rep.cars.filter((x) => x.load < LOW_LOAD).length)} в простое (в аренде меньше {LOW_LOAD * 100}% дней)</div>
+                )}
+              </div>
+            </div>
+          </section>
+        ) : (
+          <section className="card ig-card">
+            <h3>{rep.days ? `Дни: ${periodTitle.toLowerCase()}` : 'Загрузка по месяцам'}</h3>
+            {rep.days ? (<>
+              <Calendar days={rep.days} />
+              <DayLegend />
+            </>) : (
+              <div className="ig-rank">
+                {rep.months.filter((m) => m.from <= toEff && m.to >= from).map((m) => (
+                  <div key={m.ym} className="ig-rank-row"><span>{MONTHS_FULL[Number(m.ym.slice(5)) - 1]}</span><div className="ig-track sm"><div className="ig-seg" style={{ left: 0, width: pct(m.load), background: m.load < LOW_LOAD ? 'var(--warn)' : 'var(--ok)' }} /></div><span className="ig-v">{pct(m.load)}</span></div>
+                ))}
+              </div>
             )}
-          </div>
-        </>);
-      })()}
+            {s.rentalRows.length > 0 && (
+              <div className="ig-list" style={{ marginTop: 10 }}>
+                {s.rentalRows.map((r) => (
+                  <div key={r.rental.id}>
+                    <span><b>№{r.rental.id}</b> · {r.rental.client_name || '—'} · {fmtDate(r.rental.issued_at).slice(0, 5)}–{fmtDate(r.rental.returned_at || r.rental.due_at).slice(0, 5)}</span>
+                    <span className="mono" style={{ color: 'var(--ok)' }}>{whole(r.earned)} {SYM[r.rental.currency]}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+
+      {/* ── Окупаемость (машина) ── */}
+      {car && (
+        <section className="card ig-card">
+          <h3>Окупилась ли машина</h3>
+          {!car.purchase_price || !car.purchase_currency ? <div className="muted">Цена покупки не указана — добавьте её в карточке машины («Изм.»), и здесь появится окупаемость.</div>
+          : !rep.pay ? null : (() => {
+            const p = rep.pay;
+            const otherCurs = Object.keys(p.other);
+            const onlyOther = otherCurs.length > 0 && !p.profit; // весь доход в другой валюте и курса нет — процент был бы обманчивым
+            const monthName = (ym) => `${MONTHS_FULL[Number(ym.slice(5)) - 1].toLowerCase()} ${ym.slice(0, 4)}`;
+            return (<>
+              {!onlyOther && <div className="ig-pay"><b style={{ width: pct(p.pct) }} /></div>}
+              <div style={{ fontSize: 13.5 }}>
+                {!onlyOther && <><b>{pct(p.pct)}</b> · </>}куплена {p.since ? fmtDate(p.since) + ' ' : ''}за <b>{big(p.price, p.currency)}</b>
+                {!onlyOther && <> · прибыль с покупки <b style={{ color: p.profit < 0 ? 'var(--warn)' : 'var(--ok)' }}>{big(p.profit, p.currency)}</b> · {p.left ? <>осталось <b>{big(p.left, p.currency)}</b></> : <b style={{ color: 'var(--ok)' }}>окупилась ✓</b>}</>}
+              </div>
+              {p.converted ? <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Доход в других валютах переведён в {SYM[p.currency]} по курсу того месяца, когда он заработан: {big(p.converted, p.currency)}.</div> : null}
+              {otherCurs.length > 0 && (
+                <div className="ig-note">
+                  Без курса пока не учтено: {otherCurs.map((c) => big(p.other[c].earned - p.other[c].expenses, c)).join(', ')}
+                  {p.missingMonths.length ? <> (нет курса за {p.missingMonths.length > 3 ? `${p.missingMonths.length} мес.` : p.missingMonths.map(monthName).join(', ')})</> : null}.
+                  {' '}{isAdmin ? <a href="#" onClick={(e) => { e.preventDefault(); setFxOpen(true); }}>Ввести курс ▸</a> : 'Курс вводит администратор.'}
+                </div>
+              )}
+            </>);
+          })()}
+          {car.status === 'sold' && <div className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>Продана {fmtDate(car.sold_at)}{car.sale_price ? ` за ${fmtMoney(car.sale_price, car.sale_currency)}` : ''} — деньги инвестора, в прибыль не входят.</div>}
+        </section>
+      )}
+
+      {/* ── Машины (парк) ── */}
+      {!car && (
+        <section className="card ig-card">
+          <h3>Машины — кто сколько принёс <span className="muted" style={{ fontWeight: 400, fontSize: 12.5 }}>· нажмите на машину</span></h3>
+          {rep.cars.length === 0 ? <div className="muted">Нет машин в этом периоде.</div> : (
+            <div className="ig-cars">
+              {[...rep.cars].sort((a, b) => ((b.profit.TRY || 0) - (a.profit.TRY || 0)) || ((b.profit.USD || 0) - (a.profit.USD || 0)) || ((b.profit.EUR || 0) - (a.profit.EUR || 0))).map((x) => {
+                const pc = cursIn(x.profit, x.earned);
+                const unpaid = cursIn(x.unpaid);
+                return (
+                  <button key={x.car.id} type="button" className="ig-car" onClick={() => { setCarId(String(x.car.id)); window.scrollTo?.(0, 0); }}>
+                    <div className="top"><span className="name">{x.car.name}</span><span className="plate">{x.car.plate || ''}</span></div>
+                    <div className="profit">{pc.length ? pc.map((c, i) => <span key={c} style={{ color: (x.profit[c] || 0) < 0 ? 'var(--warn)' : 'var(--ok)', fontSize: i ? 15 : undefined }}>{i ? ' / ' : ''}{big(x.profit[c] || 0, c)}</span>) : <span className="muted">—</span>}</div>
+                    <div className="sub">
+                      {(() => { const e = cursIn(x.earned).map((c) => big(x.earned[c], c)); const r = cursIn(x.expenses).map((c) => big(x.expenses[c], c)); return `заработано ${e.length ? e.join(' + ') : '0'} · расходы ${r.length ? r.join(' + ') : '—'}`; })()}
+                      {unpaid.length > 0 && <span style={{ color: 'var(--warn)' }}> · не оплачено {unpaid.map((c) => big(x.unpaid[c], c)).join(', ')}</span>}
+                    </div>
+                    {rep.carDays ? <DayStrip days={rep.carDays[x.car.id]} /> : <div className="ig-meter"><b style={{ width: pct(x.load), background: x.load < LOW_LOAD ? 'var(--warn)' : 'var(--ok)' }} /></div>}
+                    <div className="sub">{x.days} из {x.avail} {dayWord(x.avail)} в аренде · {pct(x.load)}{x.load < LOW_LOAD && <span className="ig-tag">простой</span>}{x.car.status === 'sold' && <span className="ig-tag grey">продана</span>}</div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {rep.carDays && <DayLegend />}
+        </section>
+      )}
+
+      <div className="ig-grid two">
+        {/* ── По месяцам ── */}
+        <section className="card ig-card">
+          <h3>{car ? 'Эта машина по месяцам' : 'Прибыль по месяцам'} {monthCurs.length > 0 && <>· {SYM[mc]}</>}</h3>
+          {monthCurs.length === 0 ? <div className="muted">Данных пока нет.</div> : (<>
+            <CurSwitch curs={monthCurs} cur={mc} setCur={setMonthCur} />
+            <MonthBars months={rep.months} cur={mc} height={car ? 130 : 170} />
+            <div className="muted" style={{ fontSize: 11.5 }}>над столбиком — тыс. {SYM[mc]} · * текущий месяц ещё идёт{!car && ' · с учётом расходов офиса'}</div>
+          </>)}
+        </section>
+
+        {/* ── Куда ушли деньги ── */}
+        <section className="card ig-card">
+          <h3>Куда ушли деньги {catMain && <>· {SYM[catMain]}</>}</h3>
+          {!catMain ? <div className="muted">Расходов за период нет.</div> : (<>
+            <RankBars cur={catMain} rows={rep.cats.filter((c) => c.sums[catMain]).sort((a, b) => b.sums[catMain] - a.sums[catMain]).map((c) => ({ key: c.kind + c.category, label: `${c.category}${!car ? (c.kind === 'car' ? '' : ' · офис') : ''}`, value: c.sums[catMain] }))} />
+            {catCurs.slice(1).map((k) => (
+              <div key={k} className="muted" style={{ fontSize: 12 }}>+ в {k === 'USD' ? 'долларах' : k === 'EUR' ? 'евро' : 'лирах'}: {rep.cats.filter((c) => c.sums[k]).map((c) => `${c.category.toLowerCase()} ${big(c.sums[k], k)}`).join(', ')}</div>
+            ))}
+          </>)}
+        </section>
+      </div>
 
       {/* ── Брони вперёд ── */}
-      {tab === 'fwd' && (() => {
-        const curs = cursOf(...rep.fwd.map((f) => f.sums));
-        return (<>
-          <h3 className="rep-h">Брони вперёд · {car ? car.name + ' · ' : ''}с {fmtDate(rep.fwd[0]?.from)}</h3>
-          <div className="card rep-scroll">
-            <table>
-              <thead><tr><th>Месяц</th>{curs.map((c) => <th key={c} className="num">{SYM[c]}</th>)}<th className="num">Дней аренды</th></tr></thead>
-              <tbody>{rep.fwd.map((f) => (
-                <tr key={f.ym}>
-                  <td><b>{MONTHS_FULL[Number(f.ym.slice(5)) - 1]} {f.ym.slice(0, 4)}</b>{f.partial && <span className="muted" style={{ fontSize: 12 }}> · остаток с {fmtDate(f.from)}</span>}</td>
-                  {curs.map((c) => <td key={c} className="num">{money(f.sums[c], c, GREEN)}</td>)}
-                  <td className="num">{f.days || '—'}</td>
-                </tr>
-              ))}</tbody>
-            </table>
+      <section className="card ig-card">
+        <h3>Уже забронировано вперёд</h3>
+        {!fwdMain ? <div className="muted">Будущих броней нет.</div> : (<>
+          <RankBars cur={fwdMain} color="var(--ok)" rows={rep.fwd.map((f) => ({ key: f.ym, label: `${MONTHS_FULL[Number(f.ym.slice(5)) - 1]}${f.partial ? ' (остаток)' : ''}`, value: f.sums[fwdMain] || 0, suffix: ` ${SYM[fwdMain]}` }))} />
+          <div className="muted" style={{ fontSize: 12 }}>
+            {fwdCurs.slice(1).map((k) => `+ ${rep.fwd.filter((f) => f.sums[k]).map((f) => `${big(f.sums[k], k)} в ${MONTHS_GEN[Number(f.ym.slice(5)) - 1].replace(/я$/, 'е').replace(/а$/, 'е')}`).join(', ')}`).filter(Boolean).join(' · ')}
+            {fwdCurs.length > 1 ? ' · ' : ''}брони ещё могут отменить
           </div>
-          <div className="rep-hint">Считаются выданные машины (оставшиеся дни) и брони, по дням, которые приходятся на месяц. Отменённые не считаются. Это ещё не деньги: брони могут отменить.</div>
-        </>);
-      })()}
+        </>)}
+      </section>
+
+      {/* ── Таблицы ── */}
+      <div style={{ margin: '18px 0 6px' }}>
+        <button className="btn ghost" onClick={() => setShowTables(!showTables)}>{showTables ? '▾ Скрыть таблицы' : '▸ Подробно (таблицы и Excel)'}</button>
+      </div>
+      {showTables && <ReportsTables data={data} from={from} to={to} carId={cid} today={today} onPickCar={(id) => { setCarId(String(id)); }} />}
       </>)}
     </div>
   );
