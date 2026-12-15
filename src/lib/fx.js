@@ -41,3 +41,16 @@ export function monthAverage(days) {
   const avg = (k) => { const v = days.map((d) => d[k]).filter((x) => x > 0); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length * 10000) / 10000 : null; };
   return { usd_try: avg('USD'), eur_try: avg('EUR'), days: days.length };
 }
+
+// Сумма в нескольких валютах → одна валюта по курсу месяца ym.
+// { total, parts: {cur: в целевой валюте}, missing: [валюты без курса] } — без курса часть не входит в total.
+export function toTarget(sums, rates, ym, target) {
+  let total = 0; const parts = {}; const missing = [];
+  for (const [c, v] of Object.entries(sums || {})) {
+    if (!v) continue;
+    const x = convert(rates, ym, v, c, target);
+    if (x == null) { missing.push(c); continue; }
+    parts[c] = x; total += x;
+  }
+  return { total, parts, missing };
+}

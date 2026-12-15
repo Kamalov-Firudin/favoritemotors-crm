@@ -38,3 +38,14 @@ ok('нет курса за ноябрь — ноябрь отдельно, ме�
 const p3 = payback(data, car, '2026-12-15');
 ok('без курсов вообще — как раньше: только валюта покупки', () => { assert.equal(p3.profit, 0); assert.equal(p3.other.TRY.earned, 6900000); });
 console.log(`\nИтого проверок: ${n}`);
+
+// ── «≈ всего» по курсу месяца (15.12.2026) ──
+import { toTarget } from '../src/lib/fx.js';
+import { profitByMonth } from '../src/lib/reports.js';
+ok('≈ всего в ₺: 25 800 ₺ + 210 $ по 35 = 33 150 ₺', () => assert.deepEqual(toTarget({ TRY: 2580000, USD: 21000 }, rates, '2026-11', 'TRY'), { total: 3315000, parts: { TRY: 2580000, USD: 735000 }, missing: [] }));
+ok('≈ всего в $: 35 000 ₺ по 35 = 1 000 $', () => assert.equal(toTarget({ TRY: 3500000 }, rates, '2026-11', 'USD').total, 100000));
+ok('нет курса: $ не входит, помечен', () => { const r = toTarget({ TRY: 100, USD: 50 }, rates, '2026-12', 'TRY'); assert.equal(r.total, 100); assert.deepEqual(r.missing, ['USD']); });
+ok('убыток в одной валюте уменьшает итог', () => assert.equal(toTarget({ TRY: -1200000, USD: 21000 }, rates, '2026-11', 'TRY').total, -465000));
+const pm = profitByMonth(data, '2026-10-01', '2026-11-30', '2026-12-15', 1);
+ok('прибыль машины по месяцам периода: 2 месяца', () => { assert.equal(pm.length, 2); assert.equal(pm[0].profit.TRY, 3400000); assert.equal(pm[1].profit.TRY, 3500000); });
+console.log(`Итого проверок: ${n}`);

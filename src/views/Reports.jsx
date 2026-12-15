@@ -4,7 +4,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { rentals as rentalsApi, cars as carsApi, carExpenses as carExpApi, officeExpenses as offExpApi, fxRates as fxApi } from '../lib/api.js';
 import { fmtMoney, fmtDate } from '../lib/helpers.js';
-import { summary, byCar, payback, monthly, expenseCategories, forward, carDayStates, fleetAverage, CURS } from '../lib/reports.js';
+import { summary, byCar, payback, monthly, expenseCategories, forward, carDayStates, fleetAverage, profitByMonth, CURS } from '../lib/reports.js';
+import { toTarget, rateFor } from '../lib/fx.js';
 import { monthRange, shiftMonth, localToday } from '../lib/cash.js';
 import ReportsTables from './ReportsTables.jsx';
 import FxModal from './FxModal.jsx';
@@ -102,19 +103,39 @@ function RankBars({ rows, cur, color = 'var(--accent)' }) {
   );
 }
 
-function MonthBars({ months, cur, height = 170 }) {
-  const vals = months.map((m) => m.total[cur] || 0);
-  const max = Math.max(1, ...vals.map(Math.abs));
+// Прибыль по месяцам одним столбиком: все валюты переведены в target по курсу ТОГО месяца.
+// Месяц без курса: в столбик входит только то, что уже в target, столбик заштрихован.
+function MonthBars({ items, target, height = 170, sel, onSel }) {
+  const max = Math.max(1, ...items.map((it) => Math.abs(it.conv.total)));
+  const k = max >= 1000000 ? 100000 : 100; // подпись в тысячах, если суммы большие
   return (
     <div className="ig-cols" style={{ height }}>
-      {months.map((m, i) => (
-        <div key={m.ym} className="ig-col" title={`${MONTHS_FULL[Number(m.ym.slice(5)) - 1]} ${m.ym.slice(0, 4)}: ${fmtMoney(vals[i], cur)}${m.current ? ' (месяц ещё идёт)' : ''}`}>
-          <em>{vals[i] ? Math.round(vals[i] / 100000) : ''}</em>
-          <b style={{ height: `${Math.max(vals[i] ? 3 : 0, Math.abs(vals[i]) / max * 100)}%`, background: vals[i] < 0 ? 'var(--warn)' : 'var(--ok)', opacity: m.current ? 0.45 : 1 }} />
-          <span>{MONTHS[Number(m.ym.slice(5)) - 1]}{m.current ? '*' : ''}</span>
-        </div>
-      ))}
+      {items.map((it) => {
+        const v = it.conv.total; const partial = it.conv.missing.length > 0;
+        return (
+          <button type="button" key={it.ym} className={`ig-col ${sel === it.ym ? 'sel' : ''}`} onClick={() => onSel(sel === it.ym ? null : it.ym)}
+            title={`${MONTHS_FULL[Number(it.ym.slice(5)) - 1]} ${it.ym.slice(0, 4)}: ≈ ${fmtMoney(v, target)}${partial ? ' (нет курса)' : ''}`}>
+            <em>{v ? Math.round(v / k).toLocaleString('ru-RU') : ''}{partial ? '*' : ''}</em>
+            <b className={partial ? 'partial' : ''} style={{ height: `${Math.max(v ? 3 : 0, Math.abs(v) / max * 100)}%`, background: v < 0 ? 'var(--warn)' : 'var(--ok)', opacity: it.current ? 0.5 : 1 }} />
+            <span>{MONTHS[Number(it.ym.slice(5)) - 1]}</span>
+          </button>
+        );
+      })}
     </div>
+  );
+}
+
+// Подпись «≈ всего» с разбором: что в какой валюте и по какому курсу
+function ConvDetail({ it, target, rates }) {
+  const src = Object.entries(it.profit).filter(([, v]) => v);
+  if (!src.length) return <span className="muted">нет данных</span>;
+  return (
+    <span>
+      {src.map(([c, v], i) => (
+        <span key={c}>{i ? ' + ' : ''}{big(v, c)}{c !== target && it.conv.parts[c] != null ? <span className="muted"> ({rateFor(rates, it.ym, c, target) >= 1 ? `× ${String(Math.round(rateFor(rates, it.ym, c, target) * 100) / 100).replace('.', ',')}` : `÷ ${String(Math.round(rateFor(rates, it.ym, target, c) * 100) / 100).replace('.', ',')}`} = {big(it.conv.parts[c], target)})</span> : null}{it.conv.missing.includes(c) ? <span style={{ color: 'var(--warn)' }}> (нет курса — не учтено)</span> : null}</span>
+      ))}
+      {' '}= <b>≈ {big(it.conv.total, target)}</b>
+    </span>
   );
 }
 
@@ -139,7 +160,8 @@ export default function Reports() {
   const [range, setRange] = useState(() => monthRange(shiftMonth(today.slice(0, 7), -1)));
   const [carId, setCarId] = useState('');
   const [cur, setCur] = useState('TRY');
-  const [monthCur, setMonthCur] = useState('TRY');
+  const [target, setTarget] = useState('TRY'); // в какой валюте «≈ всего»
+  const [selMonth, setSelMonth] = useState(null);
   const [showTables, setShowTables] = useState(false);
   const [showDebts, setShowDebts] = useState(false);
   const [fxOpen, setFxOpen] = useState(false);
@@ -181,6 +203,7 @@ export default function Reports() {
       pay: car ? payback(data, car, today, data.rates) : null,
       days: car && !longPeriod ? carDayStates(data, car, from, toEff, today) : null,
       carDays: !cid && !longPeriod ? Object.fromEntries(data.cars.map((c) => [c.id, carDayStates(data, c, from, toEff, today)])) : null,
+      periodMonths: profitByMonth(data, from, to, today, cid),
     };
   }, [data, from, to, cid, today, car, longPeriod, toEff]);
 
@@ -223,8 +246,20 @@ export default function Reports() {
   ] : [];
 
   const unpaidCurs = s ? cursIn(s.unpaid) : [];
-  const monthCurs = rep ? cursIn(...rep.months.map((m) => m.earned), ...rep.months.map((m) => m.carExpenses)) : [];
-  const mc = monthCurs.includes(monthCur) ? monthCur : (monthCurs[0] || 'TRY');
+  // «≈ всего» по курсам месяцев
+  const rates = data.rates || [];
+  const allCurs = rep ? cursIn(...rep.months.map((m) => m.total), ...rep.periodMonths.map((m) => m.profit)) : [];
+  // одна валюта — переводить нечего, показываем в ней; несколько — в выбранной (по умолчанию ₺)
+  const tgtOptions = allCurs.length > 1 ? CUR_MAIN_ORDER.filter((c) => c === 'TRY' || allCurs.includes(c)) : allCurs;
+  const tgt = allCurs.length === 1 ? allCurs[0] : (tgtOptions.includes(target) ? target : 'TRY');
+  const monthItems = rep ? rep.months.map((m) => ({ ym: m.ym, current: m.current, profit: m.total, conv: toTarget(m.total, rates, m.ym, tgt) })) : [];
+  const yearTotal = monthItems.reduce((a, it) => a + it.conv.total, 0);
+  const missMonths = monthItems.filter((it) => it.conv.missing.length);
+  const periodConv = rep ? rep.periodMonths.map((m) => ({ ym: m.ym, profit: m.profit, conv: toTarget(m.profit, rates, m.ym, tgt) })) : [];
+  const periodTotal = periodConv.reduce((a, it) => a + it.conv.total, 0);
+  const periodMiss = periodConv.filter((it) => it.conv.missing.length);
+  const multiCur = cursIn(profitObj).length > 1;
+  const selItem = monthItems.find((it) => it.ym === selMonth);
   const catCurs = rep ? cursIn(...rep.cats.map((c) => c.sums)) : [];
   const catMain = catCurs[0];
   const fwdCurs = rep ? cursIn(...rep.fwd.map((f) => f.sums)) : [];
@@ -266,7 +301,7 @@ export default function Reports() {
       {/* ── Крупные цифры машины ── */}
       {car && (
         <div className="ig-kpis">
-          <div className="ig-kpi"><div className="v">{cursIn(profitObj).length ? cursIn(profitObj).map((c, i) => <span key={c} style={{ color: profitObj[c] < 0 ? 'var(--warn)' : 'var(--ok)' }}>{i ? ' / ' : ''}{big(profitObj[c], c)}</span>) : '—'}</div><div className="l">Прибыль</div></div>
+          <div className="ig-kpi"><div className="v">{cursIn(profitObj).length ? cursIn(profitObj).map((c, i) => <span key={c} style={{ color: profitObj[c] < 0 ? 'var(--warn)' : 'var(--ok)' }}>{i ? ' / ' : ''}{big(profitObj[c], c)}</span>) : '—'}</div><div className="l">Прибыль{multiCur ? <> · ≈ всего {big(periodTotal, tgt)}{periodMiss.length ? ' (не всё — нет курса)' : ''}</> : null}</div></div>
           <div className="ig-kpi"><div className="v">{s.daysRented} из {s.daysAvailable}</div><div className="l">Дней в аренде</div></div>
           <div className="ig-kpi"><div className="v" style={{ color: s.load < LOW_LOAD ? 'var(--warn)' : undefined }}>{pct(s.load)}</div><div className="l">Загрузка · {Math.max(0, s.daysAvailable - s.daysRented)} {dayWord(Math.max(0, s.daysAvailable - s.daysRented))} стояла</div></div>
           <div className="ig-kpi"><div className="v">{cursIn(s.earned).length && s.daysRented ? cursIn(s.earned).map((c, i) => <span key={c}>{i ? ' / ' : ''}{big(Math.round(s.earned[c] / s.daysRented), c)}</span>) : '—'}</div><div className="l">Средняя цена за день</div></div>
@@ -286,6 +321,13 @@ export default function Reports() {
                     <div className="ig-lbl">{i ? (c === 'USD' ? 'в долларах' : c === 'EUR' ? 'в евро' : 'в лирах') : `общая прибыль ${c === 'TRY' ? 'в лирах' : c === 'USD' ? 'в долларах' : 'в евро'}`}</div>
                   </div>
                 ))}
+            </div>
+          )}
+          {multiCur && (
+            <div className="ig-total">
+              ≈ всего <b>{big(periodTotal, tgt)}</b>
+              <span className="muted"> по курсу {periodConv.length > 1 ? 'каждого месяца' : MONTHS_GEN[Number(periodConv[0]?.ym.slice(5)) - 1]}</span>
+              {periodMiss.length > 0 && <span style={{ color: 'var(--warn)' }}> · без курса за {periodMiss.map((it) => MONTHS[Number(it.ym.slice(5)) - 1]).join(', ')} — не всё учтено{isAdmin ? <> · <a href="#" className="ig-link" onClick={(e) => { e.preventDefault(); setFxOpen(true); }}>ввести курс</a></> : null}</span>}
             </div>
           )}
           {curs.length > 0 && <>
@@ -371,7 +413,7 @@ export default function Reports() {
                 <div className="ig-note">
                   Без курса пока не учтено: {otherCurs.map((c) => big(p.other[c].earned - p.other[c].expenses, c)).join(', ')}
                   {p.missingMonths.length ? <> (нет курса за {p.missingMonths.length > 3 ? `${p.missingMonths.length} мес.` : p.missingMonths.map(monthName).join(', ')})</> : null}.
-                  {' '}{isAdmin ? <a href="#" onClick={(e) => { e.preventDefault(); setFxOpen(true); }}>Ввести курс ▸</a> : 'Курс вводит администратор.'}
+                  {' '}{isAdmin ? <a href="#" className="ig-link" onClick={(e) => { e.preventDefault(); setFxOpen(true); }}>Ввести курс ▸</a> : 'Курс вводит администратор.'}
                 </div>
               )}
             </>);
@@ -411,11 +453,22 @@ export default function Reports() {
       <div className="ig-grid two">
         {/* ── По месяцам ── */}
         <section className="card ig-card">
-          <h3>{car ? 'Эта машина по месяцам' : 'Прибыль по месяцам'} {monthCurs.length > 0 && <>· {SYM[mc]}</>}</h3>
-          {monthCurs.length === 0 ? <div className="muted">Данных пока нет.</div> : (<>
-            <CurSwitch curs={monthCurs} cur={mc} setCur={setMonthCur} />
-            <MonthBars months={rep.months} cur={mc} height={car ? 130 : 170} />
-            <div className="muted" style={{ fontSize: 11.5 }}>над столбиком — тыс. {SYM[mc]} · * текущий месяц ещё идёт{!car && ' · с учётом расходов офиса'}</div>
+          <h3>{car ? 'Эта машина по месяцам' : 'Прибыль по месяцам'}</h3>
+          {allCurs.length === 0 ? <div className="muted">Данных пока нет.</div> : (<>
+            <div className="ig-total" style={{ marginTop: 0 }}>
+              За 12 месяцев: <b style={{ color: yearTotal < 0 ? 'var(--warn)' : undefined }}>≈ {big(yearTotal, tgt)}</b>
+              {tgtOptions.length > 1 && <span className="ig-cur" style={{ marginLeft: 8 }}>{tgtOptions.map((c) => <button key={c} className={`btn sm ${c === tgt ? '' : 'ghost'}`} onClick={() => setTarget(c)}>{SYM[c]}</button>)}</span>}
+            </div>
+            {allCurs.length > 1 && <div className="muted" style={{ fontSize: 12 }}>Все валюты переведены в {SYM[tgt]} по курсу того месяца, когда заработаны.</div>}
+            <MonthBars items={monthItems} target={tgt} height={car ? 130 : 170} sel={selMonth} onSel={setSelMonth} />
+            <div className="ig-month-detail">
+              {selItem ? <><b>{MONTHS_FULL[Number(selItem.ym.slice(5)) - 1]} {selItem.ym.slice(0, 4)}:</b> <ConvDetail it={selItem} target={tgt} rates={rates} /></>
+                : <span className="muted">Нажмите на столбик — покажу, из чего сложилась сумма.</span>}
+            </div>
+            <div className="muted" style={{ fontSize: 11.5 }}>
+              над столбиком — {Math.max(0, ...monthItems.map((it) => Math.abs(it.conv.total))) >= 1000000 ? 'тыс. ' : ''}{SYM[tgt]} · последний месяц ещё идёт{!car && ' · с учётом расходов офиса'}
+              {missMonths.length > 0 && <span style={{ color: 'var(--warn)' }}> · * нет курса за {missMonths.map((it) => MONTHS[Number(it.ym.slice(5)) - 1]).join(', ')} — эти суммы в {SYM[tgt]} не учтены{isAdmin ? <> · <a href="#" className="ig-link" onClick={(e) => { e.preventDefault(); setFxOpen(true); }}>ввести курс</a></> : null}</span>}
+            </div>
           </>)}
         </section>
 

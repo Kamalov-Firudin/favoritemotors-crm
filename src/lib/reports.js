@@ -252,3 +252,13 @@ export function fleetAverage(s, cars, from, toRaw, today) {
   const count = (cars || []).filter((c) => carAvailableDays(c, from, to) > 0).length;
   return { periodDays, carsCount: count, avgDays: count ? Math.round(s.daysRented / count) : 0 };
 }
+
+// Прибыль периода по месяцам (для «≈ всего» по курсам месяцев): [{ ym, profit: {cur: сумма} }].
+// Парк — общая прибыль (с офисом), машина — прибыль машины.
+export function profitByMonth(data, from, toRaw, today, carId = null) {
+  const to = effectiveTo(toRaw, today);
+  return monthsBetween(from, to).map((mo) => {
+    const s = summary(data, maxIso(mo.from, from), minIso(mo.to, to), today, carId);
+    return { ym: mo.ym, profit: carId == null ? s.total : s.carProfit };
+  });
+}

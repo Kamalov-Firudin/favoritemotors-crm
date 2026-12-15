@@ -263,8 +263,14 @@ tr:hover td { background: #fbf9f4; }
 .ig .ig-sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
 .ig .ig-rank-row { display: grid; grid-template-columns: 150px 1fr 110px; gap: 10px; align-items: center; margin: 8px 0; font-size: 13px; }
 .ig .ig-cols { display: flex; align-items: flex-end; gap: 6px; padding-top: 10px; }
-.ig .ig-col { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
+.ig .ig-col { font: inherit; background: none; border: none; padding: 0; cursor: pointer; border-radius: 6px; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
 .ig .ig-col b { width: 100%; max-width: 34px; border-radius: 4px 4px 0 0; }
+.ig .ig-col.sel { background: #f3eee3; }
+.ig .ig-col b.partial { background-image: repeating-linear-gradient(45deg, rgba(255,255,255,.55) 0 3px, transparent 3px 6px) !important; }
+.ig .ig-total { font-size: 14px; margin: 12px 0 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.ig .ig-total b { font-family: var(--mono); font-size: 16px; }
+.ig .ig-link { color: var(--accent-ink); font-weight: 600; }
+.ig .ig-month-detail { font-size: 12.5px; min-height: 20px; margin: 6px 0 4px; }
 .ig .ig-col em { font-style: normal; font-size: 10px; color: var(--ink-soft); font-family: var(--mono); }
 .ig .ig-col span { font-size: 11px; color: var(--ink-soft); padding-top: 5px; }
 .ig .ig-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; max-width: 420px; }
