@@ -64,7 +64,7 @@ export default function App() {
     if (!session) return;
     const [s, carsData, notes] = await Promise.all([
       getStats(),
-      supabase.from('cars').select('*').neq('status', 'hidden').order('name').then(r => r.data || []),
+      supabase.from('cars').select('*').not('status', 'in', '(hidden,sold)').order('name').then(r => r.data || []),
       getNotifications(),
     ]);
     setStats(s);

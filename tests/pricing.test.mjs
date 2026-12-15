@@ -60,3 +60,9 @@ ok('баланс: исключить редактируемую аренду', (
 ok('баланс: чужие аренды не считаются', () => assert.deepEqual(clientBalance(rs, 8), { USD: 999 }));
 
 console.log(`\nИтого проверок: ${n}`);
+
+// ── Проданные машины (15.12.2026) ──
+import { isCarInService } from '../src/lib/helpers.js';
+ok('свободная и на ремонте — в работе', () => { assert.equal(isCarInService({ status: 'free' }), true); assert.equal(isCarInService({ status: 'maintenance' }), true); });
+ok('проданная и скрытая — не в работе', () => { assert.equal(isCarInService({ status: 'sold' }), false); assert.equal(isCarInService({ status: 'hidden' }), false); });
+console.log(`Итого проверок: ${n}`);

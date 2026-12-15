@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { isCarInService } from '../lib/helpers.js';
 import { maintenance as maintenanceApi } from '../lib/api.js';
 import { fmtDate } from '../App.jsx';
 import { usePerms } from '../lib/perms.js';
@@ -101,7 +102,7 @@ export default function Maintenance({ cars }) {
 
   // Машины без записи техсостояния
   const carsWithRecord = new Set(records.map((r) => r.car_id));
-  const carsWithout = cars.filter((c) => c.status !== 'hidden' && !carsWithRecord.has(c.id));
+  const carsWithout = cars.filter((c) => isCarInService(c) && !carsWithRecord.has(c.id));
 
   const filtered = enriched.filter((r) => {
     if (filter === 'all') return true;
@@ -313,7 +314,7 @@ export default function Maintenance({ cars }) {
                 <label>Машина *</label>
                 <select value={form.car_id} onChange={set('car_id')}>
                   <option value="">— выберите машину —</option>
-                  {cars.filter((c) => c.status !== 'hidden').map((c) => (
+                  {cars.filter(isCarInService).map((c) => (
                     <option key={c.id} value={c.id}>{c.name}{c.plate ? ` · ${c.plate}` : ''}</option>
                   ))}
                 </select>

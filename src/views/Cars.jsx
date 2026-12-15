@@ -1,19 +1,20 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { cars as carsApi, rentals as rentalsApi } from '../lib/api.js';
-import { CURRENCIES, toMinor, fromMinor, fmtMoney } from '../App.jsx';
+import { CURRENCIES, toMinor, fromMinor, fmtMoney, fmtDate } from '../App.jsx';
 import { usePerms } from '../lib/perms.js';
 import { toast, confirmDialog } from '../lib/ui.jsx';
 import CarCard from './CarCard.jsx';
 
-// «Продана» убрано (26.11.2026): база допускает только free / maintenance / hidden (cars_status_check) —
-// сохранение с 'sold' падало с ошибкой. Вернуть вместе с миграцией, добавляющей 'sold' в CHECK.
-const STATUS = [['free', 'Свободна'], ['maintenance', 'На ремонте'], ['hidden', 'Скрыта']];
+// «Продана» возвращена 15.12.2026 вместе с миграцией migration_cars_sold.sql (sold в cars_status_check,
+// поля sold_at / sale_price / sale_currency). Деньги от продажи — инвестора: в Кассу и прибыль не идут.
+const STATUS = [['free', 'Свободна'], ['maintenance', 'На ремонте'], ['sold', 'Продана'], ['hidden', 'Скрыта']];
 const TRANSMISSIONS = ['Автомат', 'Робот', 'Механика', 'Вариатор'];
 const BODY_TYPES = ['Хетчбек', 'Седан', 'Универсал', 'Минивен', 'SUV'];
 const EMPTY = {
   brand: '', model: '', plate: '', status: 'free',
   body_type: '', color: '', year: '', transmission: '', seats: '',
   purchase_date: '', purchase_price: '', purchase_currency: 'EUR', note: '',
+  sold_at: '', sale_price: '', sale_currency: 'TRY',
 };
 
 export default function Cars({ onChange }) {
@@ -22,6 +23,7 @@ export default function Cars({ onChange }) {
   const [rentals, setRentals] = useState([]);
   const [form, setForm] = useState(null);
   const [history, setHistory] = useState(null);
+  const [view, setView] = useState('active'); // active | sold
 
   const load = useCallback(async () => {
     const [c, r] = await Promise.all([carsApi.list(), rentalsApi.list()]);
@@ -29,13 +31,23 @@ export default function Cars({ onChange }) {
   }, []);
   useEffect(() => { load(); }, [load]);
 
+  const shown = rows.filter((c) => (view === 'sold' ? c.status === 'sold' : c.status !== 'sold'));
+
   const openNew = () => setForm({ ...EMPTY });
-  const openEdit = (c) => setForm({ ...EMPTY, ...c, purchase_price: c.purchase_price ? fromMinor(c.purchase_price) : '' });
+  const openEdit = (c) => setForm({ ...EMPTY, ...c, purchase_price: c.purchase_price ? fromMinor(c.purchase_price) : '', sale_price: c.sale_price ? fromMinor(c.sale_price) : '', sold_at: c.sold_at || '', sale_currency: c.sale_currency || 'TRY' });
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   const save = async () => {
     if (!form.brand.trim() && !form.model.trim()) return toast('Укажите марку или модель');
+    const isSold = form.status === 'sold';
+    if (isSold) {
+      if (!form.sold_at) return toast('Укажите дату продажи');
+      // нельзя продать машину с активной арендой или бронью на дату продажи и позже
+      const busy = rentals.find((r) => r.car_id === form.id && !r.deleted_at && (
+        r.status === 'active' || (r.status === 'reserved' && (r.due_at || r.issued_at) >= form.sold_at)));
+      if (busy) return toast(`Нельзя отметить «Продана»: у машины ${busy.status === 'active' ? 'активная аренда' : 'бронь'} №${busy.id} (${busy.client_name || ''}, ${busy.issued_at}). Сначала завершите или отмените её.`, 'error');
+    }
     const t = (v) => (typeof v === 'string' ? v.trim() || null : v);
     const payload = {
       ...form,
@@ -47,6 +59,9 @@ export default function Cars({ onChange }) {
       purchase_date: t(form.purchase_date) || null,
       purchase_price: toMinor(form.purchase_price),
       note: t(form.note),
+      sold_at: isSold ? form.sold_at : null,
+      sale_price: isSold && form.sale_price ? toMinor(form.sale_price) : null,
+      sale_currency: isSold && form.sale_price ? form.sale_currency : null,
     };
     try {
       if (form.id) await carsApi.update(payload);
@@ -72,25 +87,32 @@ export default function Cars({ onChange }) {
         {canWrite && <button className="btn" onClick={openNew}>+ Добавить машину</button>}
       </div>
 
+      <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+        <button className={`btn sm ${view === 'active' ? '' : 'ghost'}`} onClick={() => setView('active')}>В работе ({rows.filter((c) => c.status !== 'sold').length})</button>
+        <button className={`btn sm ${view === 'sold' ? '' : 'ghost'}`} onClick={() => setView('sold')}>Проданные ({rows.filter((c) => c.status === 'sold').length})</button>
+      </div>
+
       <div className="card">
-        {rows.length === 0 ? (
+        {shown.length === 0 ? (
+          view === 'sold' ? <div className="empty"><b>Проданных машин нет</b>Отметьте машину статусом «Продана» в «Изм.».</div> :
           <div className="empty"><b>Пока нет машин</b>Добавьте первую — она появится в выборе при создании аренды.</div>
         ) : (
           <table className="m-cards">
             <thead><tr><th>Марка / модель</th><th>Госномер</th><th>Тип</th><th>Год</th><th>Коробка</th><th>Статус</th><th></th></tr></thead>
             <tbody>
-              {rows.map((c) => (
+              {shown.map((c) => (
                 <tr key={c.id}>
                   <td><b>{c.name}</b>{c.color ? <span className="muted"> · {c.color}</span> : ''}</td>
                   <td className="mono">{c.plate || '—'}</td>
                   <td className="muted">{c.body_type || '—'}</td>
                   <td className="mono muted">{c.year || '—'}</td>
                   <td className="muted">{c.transmission || '—'}</td>
-                  <td><span className={`badge ${c.status}`}>{STATUS.find((s) => s[0] === c.status)?.[1] || c.status}</span></td>
+                  <td><span className={`badge ${c.status}`}>{STATUS.find((s) => s[0] === c.status)?.[1] || c.status}</span>
+                    {c.status === 'sold' && <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>{fmtDate(c.sold_at)}{c.sale_price ? ` · ${fmtMoney(c.sale_price, c.sale_currency)}` : ''}</div>}</td>
                   <td><div className="row-actions">
                     <button className="btn ghost sm" onClick={() => setHistory(c)}>История</button>
                     {canWrite && <button className="btn ghost sm" onClick={() => openEdit(c)}>Изм.</button>}
-                    {canWrite && <button className="btn ghost sm" onClick={() => hide(c)}>Скрыть</button>}
+                    {canWrite && c.status !== 'sold' && <button className="btn ghost sm" onClick={() => hide(c)}>Скрыть</button>}
                   </div></td>
                 </tr>
               ))}
@@ -122,6 +144,11 @@ export default function Cars({ onChange }) {
               <div className="field"></div>
               <div className="field"><label>Дата покупки</label><input type="date" value={form.purchase_date || ''} onChange={set('purchase_date')} /></div>
               <div className="field"><label>Цена покупки</label><div className="amount-row"><input value={form.purchase_price} onChange={set('purchase_price')} placeholder="0.00" /><select value={form.purchase_currency} onChange={set('purchase_currency')}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></div></div>
+              {form.status === 'sold' && (<>
+                <div className="field"><label>Дата продажи *</label><input type="date" value={form.sold_at || ''} onChange={set('sold_at')} /></div>
+                <div className="field"><label>Цена продажи</label><div className="amount-row"><input value={form.sale_price} onChange={set('sale_price')} placeholder="0.00" /><select value={form.sale_currency} onChange={set('sale_currency')}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></div></div>
+                <div className="field full hint" style={{ fontSize: 12, color: 'var(--muted)' }}>Деньги от продажи — инвестора: в Кассу и прибыль не попадают. История аренд и расходов машины сохраняется.</div>
+              </>)}
               <div className="field full"><label>Заметка</label><textarea value={form.note} onChange={set('note')} /></div>
             </div>
             <div className="modal-foot"><button className="btn ghost" onClick={() => setForm(null)}>Отмена</button><button className="btn" onClick={save}>Сохранить</button></div>

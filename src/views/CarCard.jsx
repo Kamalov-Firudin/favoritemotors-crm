@@ -152,6 +152,10 @@ export default function CarCard({ car, rentals: allRentals, onClose, onChange })
                 ['Куплена', car.purchase_date ? fmtDate(car.purchase_date) : '—'],
                 ['Цена покупки', car.purchase_price ? fmtMoney(car.purchase_price, car.purchase_currency) : '—'],
                 ['Пробег', car.mileage ? `${Number(car.mileage).toLocaleString()} км` : '—'],
+                ...(car.status === 'sold' ? [
+                  ['Продана', car.sold_at ? fmtDate(car.sold_at) : '—'],
+                  ['Цена продажи', car.sale_price ? `${fmtMoney(car.sale_price, car.sale_currency)} · деньги инвестора` : '—'],
+                ] : []),
               ].map(([label, val]) => (
                 <div key={label}>
                   <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 1 }}>{label}</div>

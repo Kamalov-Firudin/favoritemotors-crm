@@ -2,6 +2,7 @@
 // Остаток на начало = стартовый остаток кассы + все движения до начала периода → перенос между
 // месяцами считается сам. Валюты не складываются. Переводы между своими кассами не доход и не расход.
 import { useEffect, useMemo, useState, Fragment } from 'react';
+import { isCarInService } from '../lib/helpers.js';
 import {
   cashAccounts as accountsApi, cashMovements as movementsApi, cashTransfers as transfersApi,
   rentals as rentalsApi, payments as paymentsApi, cars as carsApi,
@@ -95,7 +96,7 @@ export default function Kassa() {
   const carLabel = (id) => { const c = carsById[id]; return c ? `${c.name}${c.plate ? ' · ' + c.plate.slice(-4) : ''}` : 'Без машины'; };
 
   // Машины: все видимые + те, у кого были деньги в периоде (даже если скрыты)
-  const carIds = [...new Set([...cars.filter((c) => c.status !== 'hidden').map((c) => c.id), ...Object.values(byCar).map((c) => c.car_id).filter(Boolean)])];
+  const carIds = [...new Set([...cars.filter(isCarInService).map((c) => c.id), ...Object.values(byCar).map((c) => c.car_id).filter(Boolean)])];
   const carRows = carIds.map((id) => ({ id, rec: byCar[id], debt: debts[id] || {} }))
     .sort((a, b) => carLabel(a.id).localeCompare(carLabel(b.id), 'ru'));
   const totalReceipts = {}, totalOld = {};
@@ -330,7 +331,7 @@ export default function Kassa() {
       {expense && (
         <ExpenseModal
           kind={expense.kind}
-          cars={(data?.cars || []).filter((c) => c.status !== 'hidden').sort((a, b) => String(a.name).localeCompare(String(b.name)))}
+          cars={(data?.cars || []).filter(isCarInService).sort((a, b) => String(a.name).localeCompare(String(b.name)))}
           accounts={accounts}
           form={expense.form}
           setForm={(f) => setExpense(f ? { ...expense, form: f } : null)}

@@ -50,3 +50,7 @@ export const clientBalance = (rentals, clientId, excludeId) => {
   for (const k of Object.keys(byCur)) if (byCur[k] === 0) delete byCur[k];
   return byCur;
 };
+
+// Машина «в работе»: не в корзине и не продана. Проданные остаются в истории (аренды, расходы, отчёты),
+// но не предлагаются для броней, календаря, техсостояния и новых расходов.
+export const isCarInService = (c) => !!c && c.status !== 'hidden' && c.status !== 'sold';

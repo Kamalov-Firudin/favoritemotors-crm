@@ -27,13 +27,15 @@ export default function Calendar({ onChange }) {
 
   const load = useCallback(async () => {
     const [c, cl, r] = await Promise.all([carsApi.list(), clientsApi.list(), rentalsApi.list()]);
-    setCars(c.filter((x) => x.status !== 'hidden'));
+    setCars(c.filter((x) => x.status !== 'hidden')); // проданные отсекаются ниже по дате продажи
     setClients(cl); setRentals(r);
   }, []);
   useEffect(() => { load(); }, [load]);
 
   const today = todayIso();
   const end = addDays(start, DAYS - 1);
+  // проданная машина видна, только пока окно захватывает дни до её продажи
+  const visibleCars = cars.filter((x) => x.status !== 'sold' || (x.sold_at && x.sold_at >= start));
   const days = Array.from({ length: DAYS }, (_, i) => {
     const iso = addDays(start, i);
     const d = new Date(utc(iso));
@@ -92,7 +94,7 @@ export default function Calendar({ onChange }) {
         </div>
       </div>
 
-      {cars.length === 0 ? (
+      {visibleCars.length === 0 ? (
         <div className="card"><div className="empty"><b>Нет машин</b>Добавьте машины во вкладке «Машины» — они появятся строками календаря.</div></div>
       ) : (
         <div className="cal">
@@ -106,7 +108,7 @@ export default function Calendar({ onChange }) {
               ))}
             </div>
           </div>
-          {cars.map((car) => (
+          {visibleCars.map((car) => (
             <div className="cal-row" key={car.id}>
               <div className="cal-car">
                 <div className="cal-cname">{car.name}</div>

@@ -500,7 +500,7 @@ export const maintenance = {
 // ─── Статистика ───────────────────────────────────────────────────────────
 export async function getStats() {
   const [{ count: total }, { count: out }, { count: reserved }, { count: maint }] = await Promise.all([
-    supabase.from('cars').select('*', { count: 'exact', head: true }).neq('status', 'hidden'),
+    supabase.from('cars').select('*', { count: 'exact', head: true }).not('status', 'in', '(hidden,sold)'),
     supabase.from('rentals').select('car_id', { count: 'exact', head: true }).is('deleted_at', null).eq('status', 'active'),
     supabase.from('rentals').select('car_id', { count: 'exact', head: true }).is('deleted_at', null).eq('status', 'reserved'),
     supabase.from('cars').select('*', { count: 'exact', head: true }).eq('status', 'maintenance'),

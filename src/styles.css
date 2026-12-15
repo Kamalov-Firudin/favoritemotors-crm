@@ -79,6 +79,7 @@ tr:hover td { background: #fbf9f4; }
 .badge.free { background: #e7f0e9; color: var(--ok); }
 .badge.out { background: #f7ecde; color: var(--accent-ink); }
 .badge.maintenance { background: #f4e7e3; color: var(--warn); }
+.badge.sold { background: #ecebe6; color: var(--muted); }
 .badge.done { background: #ecebe7; color: var(--ink-soft); }
 
 .empty { padding: 48px; text-align: center; color: var(--ink-soft); }
