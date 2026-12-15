@@ -54,6 +54,16 @@ function rentalSpan(r) {
   const total = billedDays(start, r.pickup_time, end, r.return_time);
   return { start, end, total };
 }
+// Всего дней аренды (как в цене) и сколько из них попадает в [from, to]. День i = выдача + i.
+export function rentalTotalDays(r) { const s = rentalSpan(r); return s ? Math.max(1, s.total) : 0; }
+export function rentalDaysIn(r, from, to) {
+  const s = rentalSpan(r);
+  if (!s) return 0;
+  const last = isoAdd(s.start, Math.max(1, s.total) - 1);
+  const a = s.start > from ? s.start : from;
+  const b = last < to ? last : to;
+  return a > b ? 0 : Math.round((d0(b) - d0(a)) / DAY) + 1;
+}
 // Сколько из суммы аренды заработано по дату T включительно.
 export function earnedThrough(r, T) {
   const amt = Number(r.amount) || 0;

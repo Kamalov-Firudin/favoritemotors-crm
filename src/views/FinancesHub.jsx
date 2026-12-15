@@ -1,13 +1,14 @@
 // src/views/FinancesHub.jsx — раздел «Финансы» (макет v6, 01.12.2026):
-//   Касса (главная) · История · Финансы (как было)
+//   Касса (главная) · Отчёты · История · Финансы (как было)
 // «Финансы (как было)» — прежний экран Finances.jsx без изменений расчётов: история до 01.12,
 // «Месяц» по начислению, «Отчёт», выгрузки, внесение расходов.
 import { useState } from 'react';
 import Kassa from './Kassa.jsx';
 import FinHistory from './FinHistory.jsx';
 import Finances from './Finances.jsx';
+import Reports from './Reports.jsx';
 
-const TABS = [['kassa', 'Касса'], ['history', 'История'], ['old', 'Финансы (как было)']];
+const TABS = [['kassa', 'Касса'], ['reports', 'Отчёты'], ['history', 'История'], ['old', 'Финансы (как было)']];
 
 export default function FinancesHub() {
   const [tab, setTab] = useState('kassa');
@@ -20,6 +21,7 @@ export default function FinancesHub() {
         </div>
       </div>
       {tab === 'kassa' && <Kassa />}
+      {tab === 'reports' && <Reports />}
       {tab === 'history' && <FinHistory />}
       {tab === 'old' && (<>
         <div style={{ background: '#fff9ec', border: '1px solid #e2c98c', color: '#6b4e0f', borderRadius: 8, padding: '8px 12px', fontSize: 12.5, marginBottom: 12 }}>
