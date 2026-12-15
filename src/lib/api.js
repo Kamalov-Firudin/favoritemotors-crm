@@ -456,9 +456,12 @@ export const cashTransfers = {
 // ─── Техсостояние ─────────────────────────────────────────────────────────
 export const maintenance = {
   list: async () => {
-    const { data, error } = await supabase.from('maintenance').select('*, cars(name, plate)').order('car_id');
+    const { data, error } = await supabase.from('maintenance').select('*, cars(name, plate, status)').order('car_id');
     if (error) throw new Error(error.message);
-    return data.map(m => ({ ...m, car_name: m.cars?.name, car_plate: m.cars?.plate }));
+    // проданные и скрытые машины не обслуживаем: их записи не показываются и не дают уведомлений
+    return data
+      .filter(m => m.cars && m.cars.status !== 'sold' && m.cars.status !== 'hidden')
+      .map(m => ({ ...m, car_name: m.cars?.name, car_plate: m.cars?.plate }));
   },
   create: async (m) => {
     const { data: car } = await supabase.from('cars').select('name').eq('id', m.car_id).single();

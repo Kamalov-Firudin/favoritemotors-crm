@@ -225,7 +225,7 @@ export default function Maintenance({ cars }) {
               {filtered.map((r) => (
                 <tr key={r.id} style={r.worstStatus === 'overdue' ? { background: '#fdf6f5' } : undefined}>
                   <td>
-                    <b>{r.car?.name || `Машина #${r.car_id}`}</b>
+                    <b>{r.car?.name || r.car_name || `Машина #${r.car_id}`}</b>
                     {r.car?.plate && <div style={{ fontSize: 11, color: 'var(--ink-soft)', fontFamily: 'var(--mono)' }}>{r.car.plate}</div>}
                   </td>
                   <td>
