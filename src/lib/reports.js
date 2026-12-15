@@ -19,10 +19,24 @@ const minIso = (a, b) => (a < b ? a : b);
 // Конец периода для расчёта: не позже сегодняшнего дня.
 export const effectiveTo = (to, today) => minIso(to, today);
 
-// Сколько дней машина была в парке в периоде: с покупки (если указана) до продажи (если продана).
-export function carAvailableDays(car, from, to) {
+// С какого дня в CRM есть данные: первая выдача машины (CRM запущена в 2026 г., раньше аренд в базе нет).
+// Дни до этой даты не считаются ни «в аренде», ни «стояла» — иначе «Этот год» показывал бы ложный простой.
+const sinceCache = new WeakMap();
+export function dataSince(data) {
+  if (!data?.rentals) return null;
+  if (sinceCache.has(data.rentals)) return sinceCache.get(data.rentals);
+  let d = null;
+  for (const r of data.rentals) if (!r.deleted_at && r.issued_at && (!d || r.issued_at < d)) d = r.issued_at;
+  sinceCache.set(data.rentals, d);
+  return d;
+}
+
+// Сколько дней машина была в парке в периоде: с покупки (если указана) и не раньше начала данных CRM,
+// до продажи (если продана).
+export function carAvailableDays(car, from, to, since = null) {
   if (!car || car.status === 'hidden') return 0;
-  const a = car.purchase_date ? maxIso(from, car.purchase_date) : from;
+  let a = car.purchase_date ? maxIso(from, car.purchase_date) : from;
+  if (since) a = maxIso(a, since);
   const b = car.status === 'sold' && car.sold_at ? minIso(to, car.sold_at) : to;
   return dayCount(a, b);
 }
@@ -81,7 +95,8 @@ export function summary({ rentals, cars, carExpenses, officeExpenses }, from, to
   const carProfit = minus(rp.earned, ce.total);
   const total = minus(carProfit, oe.total);
   const carList = (cars || []).filter((c) => carId == null || c.id === carId);
-  const daysAvailable = carList.reduce((s, c) => s + carAvailableDays(c, from, to), 0);
+  const since = dataSince({ rentals });
+  const daysAvailable = carList.reduce((s, c) => s + carAvailableDays(c, from, to, since), 0);
   const n = rp.rows.length;
   return {
     from, to,
@@ -102,7 +117,7 @@ export function byCar(data, from, toRaw, today) {
   const out = [];
   for (const car of data.cars || []) {
     if (car.status === 'hidden') continue;
-    const avail = carAvailableDays(car, from, to);
+    const avail = carAvailableDays(car, from, to, dataSince(data));
     if (!avail) continue;
     const s = summary(data, from, to, today, car.id);
     const perDay = {};
@@ -227,7 +242,8 @@ export function forward({ rentals }, today, months = 3, carId = null) {
 // Оплата закрывает дни аренды по порядку (как в «не оплачено»).
 export function carDayStates({ rentals }, car, from, to, today) {
   const states = [];
-  const inPark = (d) => (!car.purchase_date || d >= car.purchase_date) && !(car.status === 'sold' && car.sold_at && d > car.sold_at);
+  const since = dataSince({ rentals });
+  const inPark = (d) => (!since || d >= since) && (!car.purchase_date || d >= car.purchase_date) && !(car.status === 'sold' && car.sold_at && d > car.sold_at);
   const mine = (rentals || []).filter((r) => r.car_id === car.id && countsAsDebt(r));
   for (let d = from; d <= to; d = isoAdd(d, 1)) {
     if (d > today) { states.push({ date: d, state: 'future' }); continue; }
@@ -246,10 +262,11 @@ export function carDayStates({ rentals }, car, from, to, today) {
 }
 
 // «В среднем каждая машина была в аренде X дней из N» — понятная замена «272 / 390».
-export function fleetAverage(s, cars, from, toRaw, today) {
+export function fleetAverage(s, cars, from, toRaw, today, since = null) {
   const to = effectiveTo(toRaw, today);
-  const periodDays = dayCount(from, to);
-  const count = (cars || []).filter((c) => carAvailableDays(c, from, to) > 0).length;
+  const start = since ? maxIso(from, since) : from;
+  const periodDays = dayCount(start, to);
+  const count = (cars || []).filter((c) => carAvailableDays(c, from, to, since) > 0).length;
   return { periodDays, carsCount: count, avgDays: count ? Math.round(s.daysRented / count) : 0 };
 }
 

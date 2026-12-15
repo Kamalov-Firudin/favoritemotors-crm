@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { rentals as rentalsApi, cars as carsApi, carExpenses as carExpApi, officeExpenses as offExpApi, fxRates as fxApi } from '../lib/api.js';
 import { fmtMoney, fmtDate } from '../lib/helpers.js';
-import { summary, byCar, payback, monthly, expenseCategories, forward, carDayStates, fleetAverage, profitByMonth, CURS } from '../lib/reports.js';
+import { summary, byCar, payback, monthly, expenseCategories, forward, carDayStates, fleetAverage, profitByMonth, dataSince, CURS } from '../lib/reports.js';
 import { toTarget, rateFor } from '../lib/fx.js';
 import { monthRange, shiftMonth, localToday } from '../lib/cash.js';
 import ReportsTables from './ReportsTables.jsx';
@@ -195,7 +195,8 @@ export default function Reports() {
     const sum = summary(data, from, to, today, cid);
     return {
       sum,
-      avg: fleetAverage(sum, cid ? data.cars.filter((c) => c.id === cid) : data.cars, from, to, today),
+      avg: fleetAverage(sum, cid ? data.cars.filter((c) => c.id === cid) : data.cars, from, to, today, dataSince(data)),
+      since: dataSince(data),
       cars: cid ? [] : byCar(data, from, to, today),
       months: monthly(data, today, 12, cid),
       cats: expenseCategories(data, from, to, today, cid),
@@ -296,6 +297,9 @@ export default function Reports() {
         {car ? <>{car.name}{car.plate ? <span className="muted mono"> · {car.plate}</span> : null}</> : periodTitle}
         <small> · {car ? periodTitle : 'весь парк'}{running ? `, по ${fmtDate(today)}` : ''}</small>
       </h2>
+      {rep.since && from < rep.since && (
+        <div className="muted" style={{ fontSize: 12.5, margin: '-4px 0 10px' }}>Данные в CRM — с {fmtDate(rep.since)}. Дни раньше этой даты в загрузку и простой не входят.</div>
+      )}
       {car && <button className="btn ghost sm" style={{ marginBottom: 10 }} onClick={() => setCarId('')}>← Весь парк</button>}
 
       {/* ── Крупные цифры машины ── */}

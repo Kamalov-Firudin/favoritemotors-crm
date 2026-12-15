@@ -92,3 +92,18 @@ import { carDayStates, fleetAverage } from '../src/lib/reports.js';
   ok('в среднем: 17 дней аренды / 3 машины = 6 из 30', () => { assert.equal(fa.carsCount, 3); assert.equal(fa.avgDays, 6); assert.equal(fa.periodDays, 30); });
 }
 console.log(`Итого проверок: ${n}`);
+
+// ── Начало данных CRM (15.12.2026): дни до первой аренды не считаются простоем ──
+import { dataSince } from '../src/lib/reports.js';
+{
+  ok('данные CRM начинаются с первой выдачи — 01.11.2026', () => assert.equal(dataSince(D), '2026-11-01'));
+  const y = summary(D, '2026-01-01', '2026-12-31', T, 2);
+  ok('«Этот год» для i20: в парке с 01.11 по 15.12 = 45 дней, а не с 1 января', () => assert.equal(y.daysAvailable, 45));
+  ok('без даты начала — как раньше', () => assert.equal(carAvailableDays(cars[1], '2026-01-01', '2026-01-31'), 31));
+  ok('с датой начала — январь до запуска CRM не считается', () => assert.equal(carAvailableDays(cars[1], '2026-01-01', '2026-01-31', '2026-06-01'), 0));
+  const fa = fleetAverage(y, [cars[1]], '2026-01-01', '2026-12-31', T, '2026-11-01');
+  ok('«в среднем из N дней»: N считается с начала данных (45)', () => assert.equal(fa.periodDays, 45));
+  const st = carDayStates(D, cars[1], '2026-10-25', '2026-11-02', T);
+  ok('полоска дней: до начала данных — «машины не было»', () => { assert.equal(st[0].state, 'none'); assert.equal(st[7].state, 'paid'); });
+}
+console.log(`Итого проверок: ${n}`);
