@@ -1,10 +1,14 @@
 // src/views/Distribution.jsx — «Распределение» прибыли по долям (16.12.2026, макет partners_mockup_v1).
-// Прибыль к разделу = общая прибыль месяца из «Отчётов». Выплаты и платежи по рассрочкам вносятся вручную (только админ).
+// Прибыль к разделу = общая прибыль месяца из «Отчётов», переведённая в $ по курсу месяца.
+// Выплаты — только в $ (лиры в конце месяца меняют на доллары через «⇄ Перевод / обмен» в Кассе).
+// Платежи по рассрочке — в валюте договора, из доли Инвестора вычитаются в $ по курсу месяца. Вносит только админ.
 // В Кассе выплаты уходят из кассы отдельной строкой «Выплаты партнёрам» и прибыль бизнеса не уменьшают.
 // Телефон: карточки партнёров друг под другом, список выплат — карточками (table.m-cards), окно — на весь экран.
 import { useEffect, useMemo, useState } from 'react';
 import { rentals as rentalsApi, cars as carsApi, carExpenses as carExpApi, officeExpenses as offExpApi,
-  partners as partnersApi, installments as instApi, partnerPayouts, cashAccounts } from '../lib/api.js';
+  partners as partnersApi, installments as instApi, partnerPayouts, cashAccounts, fxRates } from '../lib/api.js';
+import { convert } from '../lib/fx.js';
+import FxModal from './FxModal.jsx';
 import { summary } from '../lib/reports.js';
 import { distribution, installmentSchedule, DISTRIBUTION_START, shiftYm, ymRange } from '../lib/partners.js';
 import { fmtMoney, fmtDate, toMinor } from '../lib/helpers.js';
@@ -12,7 +16,6 @@ import { localToday } from '../lib/cash.js';
 import { usePerms } from '../lib/perms.js';
 import { toast, confirmDialog } from '../lib/ui.jsx';
 
-const SYM = { USD: '$', EUR: '€', TRY: '₺' };
 const ORDER = ['TRY', 'USD', 'EUR'];
 const MONTHS_FULL = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
 const mName = (ym) => `${MONTHS_FULL[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`;
@@ -29,7 +32,7 @@ function PayoutModal({ kind, partner, partnersList, month, insts, cars, accounts
   const instDefault = (i) => { const s = i ? installmentSchedule(i, payouts, today) : null; return s?.next ? String(s.next.amount / 100) : ''; };
   const [f, setF] = useState({
     partner_id: partner?.id || partnersList[0]?.id, installment_id: firstInst?.id || '', pay_date: today,
-    amount: isInst ? instDefault(firstInst) : '', currency: isInst ? (firstInst?.currency || 'TRY') : 'TRY', account_id: '', from_share: true, note: '',
+    amount: isInst ? instDefault(firstInst) : '', currency: isInst ? (firstInst?.currency || 'TRY') : 'USD', account_id: '', from_share: true, note: '',
   });
   const [saving, setSaving] = useState(false);
   const set = (k) => (e) => {
@@ -70,7 +73,7 @@ function PayoutModal({ kind, partner, partnersList, month, insts, cars, accounts
           <div className="field"><label>Дата *</label><input type="date" value={f.pay_date} onChange={set('pay_date')} /></div>
           <div className="field"><label>Сумма *</label>
             <div className="amount-row"><input inputMode="decimal" value={f.amount} onChange={set('amount')} placeholder="0" />
-              <select value={f.currency} onChange={set('currency')} disabled={isInst}>{ORDER.map((c) => <option key={c}>{c}</option>)}</select></div></div>
+              <select value={f.currency} disabled>{ORDER.map((c) => <option key={c}>{c}</option>)}</select></div></div>
           <div className="field"><label>Из кассы</label>
             <select value={f.account_id} onChange={set('account_id')}>
               <option value="">Наличные (по умолчанию)</option>
@@ -84,7 +87,8 @@ function PayoutModal({ kind, partner, partnersList, month, insts, cars, accounts
               </select></div>
           )}
           <div className="field full"><label>Заметка</label><input value={f.note} onChange={set('note')} /></div>
-          {isInst && <div className="field full muted" style={{ fontSize: 12 }}>Сумма подставлена из графика рассрочки — её можно поменять.</div>}
+          {isInst && <div className="field full muted" style={{ fontSize: 12 }}>Сумма подставлена из графика рассрочки — её можно поменять. Из доли Инвестора вычитается в $ по курсу {mName(month)}.</div>}
+          {!isInst && <div className="field full muted" style={{ fontSize: 12 }}>Выплаты — только в долларах. Если $ не хватает, сначала обменяйте лиры: Касса → «⇄ Перевод / обмен».</div>}
         </div>
         <div className="modal-foot"><button className="btn ghost" onClick={onClose}>Отмена</button><button className="btn" disabled={saving} onClick={save}>{saving ? 'Сохраняю…' : 'Сохранить'}</button></div>
       </div>
@@ -101,12 +105,13 @@ export default function Distribution() {
   const [data, setData] = useState(null);
   const [err, setErr] = useState('');
   const [modal, setModal] = useState(null); // { kind, partner }
+  const [fxOpen, setFxOpen] = useState(false);
 
   const load = async () => {
     try {
-      const [rentals, cars, carExpenses, officeExpenses, partnersList, insts, payouts, accounts] = await Promise.all([
-        rentalsApi.list(), carsApi.listAll(), carExpApi.listAll(), offExpApi.list(), partnersApi.list(), instApi.list(), partnerPayouts.list(), cashAccounts.list()]);
-      setData({ rentals, cars, carExpenses, officeExpenses, partnersList, insts, payouts, accounts });
+      const [rentals, cars, carExpenses, officeExpenses, partnersList, insts, payouts, accounts, rates] = await Promise.all([
+        rentalsApi.list(), carsApi.listAll(), carExpApi.listAll(), offExpApi.list(), partnersApi.list(), instApi.list(), partnerPayouts.list(), cashAccounts.list(), fxRates.list()]);
+      setData({ rentals, cars, carExpenses, officeExpenses, partnersList, insts, payouts, accounts, rates });
     } catch (e) { setErr(String(e.message || e)); }
   };
   useEffect(() => { load(); }, []);
@@ -129,8 +134,13 @@ export default function Distribution() {
     </div>
   );
 
-  const dist = distribution(ym, data.partnersList, data.payouts, profitFor);
+  const dist = distribution(ym, data.partnersList, data.payouts, profitFor, data.rates);
   const profit = profitFor(ym);
+  const usd = (v) => fmtMoney(v, 'USD');
+  const rateDec = (data.rates || []).find((x) => String(x.month).slice(0, 7) === ym);
+  const profitUsd = ORDER.reduce((a, c) => { if (!profit[c]) return a; const v = convert(data.rates, ym, profit[c], c, 'USD'); return v == null ? a : a + v; }, 0);
+  const missing = [...new Set(dist.flatMap((d) => d.missing))].sort();
+  const fxMonths = (() => { const out = []; for (let m = curYm; m >= DISTRIBUTION_START; m = shiftYm(m, -1)) out.push(m); return out; })();
   const running = ym === today.slice(0, 7);
   const months = []; for (let m = DISTRIBUTION_START; m <= curYm; m = shiftYm(m, 1)) months.push(m);
   const carOf = (instId) => { const i = data.insts.find((x) => x.id === instId); return data.cars.find((c) => c.id === i?.car_id)?.name || 'машина'; };
@@ -152,8 +162,12 @@ export default function Distribution() {
 
       <section className="card dist-card">
         <h3>Прибыль к разделу · {mName(ym)}{running && <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}> · месяц ещё идёт, по {fmtDate(today)}</span>}</h3>
-        <div className="dist-big">{multi(profit)}</div>
-        <div className="muted" style={{ fontSize: 12.5 }}>Общая прибыль из «Отчётов»: заработано по дням аренды − расходы машин − расходы офиса. Продажа машин и залоги не входят.</div>
+        <div className="dist-big">≈ {usd(profitUsd)}{missing.includes(ym) && <span className="muted" style={{ fontSize: 14, fontWeight: 400 }}> + лиры/евро без курса</span>}</div>
+        <div className="muted" style={{ fontSize: 13 }}>{multi(profit)}{rateDec ? <> · курс {mName(ym)}: 1 $ = {String(Number(rateDec.usd_try)).replace('.', ',')} ₺{rateDec.eur_try ? <>, 1 € = {String(Number(rateDec.eur_try)).replace('.', ',')} ₺</> : null}</> : null}</div>
+        {missing.length > 0 && (
+          <div className="dist-warn">Нет курса за {missing.map(mName).join(', ')} — лиры и евро не переведены в $, раздел неполный.{isAdmin && <> <a href="#" onClick={(e) => { e.preventDefault(); setFxOpen(true); }}>Ввести курс ▸</a></>}<div className="muted" style={{ fontSize: 12 }}>Совет: введите курс, по которому вы меняли лиры на доллары в конце месяца.</div></div>
+        )}
+        <div className="muted" style={{ fontSize: 12.5 }}>Общая прибыль из «Отчётов»: заработано по дням аренды − расходы машин − расходы офиса, в $ по курсу месяца. Продажа машин и залоги не входят.</div>
         <div className="dist-shares">{shareBar.map(({ p, color }) => <b key={p.id} style={{ width: `${Number(p.share_pct)}%`, background: color }} />)}</div>
         <div className="muted" style={{ fontSize: 12, display: 'flex', justifyContent: 'space-between' }}>{shareBar.map(({ p }) => <span key={p.id}>{p.title} {Number(p.share_pct)}%</span>)}</div>
       </section>
@@ -162,21 +176,24 @@ export default function Distribution() {
         {dist.map(({ partner: p, share, carry, deductions, remaining }) => (
           <section key={p.id} className="card dist-who">
             <div className="dist-name">{p.title} <span className="dist-pct">{Number(p.share_pct)}%</span></div>
-            <div className="dist-line"><span>Доля за {MONTHS_FULL[Number(ym.slice(5)) - 1]}</span><span className="mono">{multi(share)}</span></div>
-            {Object.keys(carry).length > 0 && <div className="dist-line"><span className="muted">Осталось с прошлых месяцев</span><span className="mono">{multi(carry)}</span></div>}
+            <div className="dist-line"><span>Доля за {MONTHS_FULL[Number(ym.slice(5)) - 1]}</span><span className="mono">{usd(share)}</span></div>
+            {carry !== 0 && <div className="dist-line"><span className="muted">Осталось с прошлых месяцев</span><span className="mono">{usd(carry)}</span></div>}
             {deductions.map((x) => (
               <div key={x.id} className="dist-line">
                 <span>− {x.kind === 'installment' ? <>Рассрочка {carOf(x.installment_id)} <span className="dist-tag inst">рассрочка</span></> : <>Выплачено {fmtDate(x.pay_date)}</>}
                   {x.from_share === false && <span className="dist-tag grey">из общих</span>}</span>
-                <span className="mono" style={{ color: x.from_share === false ? 'var(--ink-soft)' : 'var(--warn)' }}>{fmtMoney(x.amount, x.currency)}</span>
+                <span className="mono" style={{ color: x.from_share === false ? 'var(--ink-soft)' : 'var(--warn)', textAlign: 'right' }}>{fmtMoney(x.amount, x.currency)}{x.currency !== 'USD' && <div className="muted" style={{ fontSize: 11.5 }}>{x.usd ? `≈ ${usd(x.usd)}` : 'нет курса'}</div>}</span>
               </div>
             ))}
-            <div className="dist-line total"><span>{Object.values(remaining).some((v) => v < 0) ? 'Итого (минус — выплачено больше доли)' : 'Осталось выплатить'}</span><span className="mono">{multi(remaining)}</span></div>
+            <div className="dist-line total"><span>{remaining < 0 ? 'Итого (минус — выплачено больше доли)' : 'Осталось выплатить'}</span><span className="mono" style={{ color: remaining < 0 ? 'var(--warn)' : undefined }}>{usd(remaining)}</span></div>
             {isAdmin && (
               <div className="dist-actions">
                 <button className="btn sm" onClick={() => setModal({ kind: 'payout', partner: p })}>+ Выплата</button>
                 {p.role === 'investor' && data.insts.length > 0 && <button className="btn ghost sm" onClick={() => setModal({ kind: 'installment', partner: p })}>+ Платёж по рассрочке</button>}
               </div>
+            )}
+            {isAdmin && p.role === 'investor' && data.insts.length === 0 && (
+              <div className="dist-hint">Рассрочек пока нет. Оформите её у машины: Машины → машина → вкладка «Рассрочка» → «Оформить рассрочку». После этого здесь появится кнопка «+ Платёж по рассрочке».</div>
             )}
           </section>
         ))}
@@ -210,6 +227,7 @@ export default function Distribution() {
 
       {modal && <PayoutModal kind={modal.kind} partner={modal.partner} partnersList={data.partnersList} month={ym} insts={data.insts} cars={data.cars}
         accounts={data.accounts} payouts={data.payouts} onClose={() => setModal(null)} onSaved={() => { setModal(null); load(); }} />}
+      {fxOpen && <FxModal months={fxMonths} rates={data.rates} onClose={() => setFxOpen(false)} onSaved={load} />}
     </div>
   );
 }

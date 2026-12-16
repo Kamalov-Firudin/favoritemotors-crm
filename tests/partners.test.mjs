@@ -11,26 +11,33 @@ ok('доля 70% от 32 800 ₺ = 22 960 ₺', () => assert.equal(shareOf({ TRY
 ok('доля 30% от 860 $ = 258 $', () => assert.equal(shareOf({ USD: 86000 }, 30).USD, 25800));
 ok('доля 70% + 30% = вся прибыль', () => { const p = { TRY: 3280001 }; assert.equal(shareOf(p, 70).TRY + shareOf(p, 30).TRY, 3280001); });
 
+const rates = [{ month: '2026-12-01', usd_try: 35, eur_try: 38 }, { month: '2027-01-01', usd_try: 36, eur_try: 39 }];
+// декабрь: 35 000 ₺ (= 1 000 $) + 1 000 $ = 2 000 $ прибыли
+const profit2 = { '2026-12': { TRY: 3500000, USD: 100000 }, '2027-01': { TRY: 3600000 } };
+const pf2 = (ym) => profit2[ym] || {};
 const payouts = [
   { id: 1, partner_id: 1, kind: 'installment', installment_id: 10, month: '2026-12-01', pay_date: '2027-01-05', amount: 1200000, currency: 'TRY', from_share: true },
   { id: 2, partner_id: 1, kind: 'payout', month: '2026-12-01', pay_date: '2027-01-05', amount: 40000, currency: 'USD', from_share: true },
-  { id: 3, partner_id: 2, kind: 'payout', month: '2026-12-01', pay_date: '2027-01-05', amount: 984000, currency: 'TRY', from_share: true },
-  { id: 4, partner_id: 1, kind: 'payout', month: '2026-12-01', pay_date: '2027-01-06', amount: 999, currency: 'TRY', deleted_at: 'x' },
+  { id: 3, partner_id: 2, kind: 'payout', month: '2026-12-01', pay_date: '2027-01-05', amount: 60000, currency: 'USD', from_share: true },
+  { id: 4, partner_id: 1, kind: 'payout', month: '2026-12-01', pay_date: '2027-01-06', amount: 999, currency: 'USD', deleted_at: 'x' },
   { id: 5, partner_id: 1, kind: 'installment', installment_id: 11, month: '2026-12-01', pay_date: '2027-01-07', amount: 500000, currency: 'TRY', from_share: false },
 ];
-const dec = distribution('2026-12', partners, payouts, pf);
+const dec = distribution('2026-12', partners, payouts, pf2, rates);
 const inv = dec[0], par = dec[1];
-ok('инвестор: доля декабря 22 960 ₺ и 602 $', () => assert.deepEqual(inv.share, { TRY: 2296000, USD: 60200 }));
-ok('инвестор: остаток = доля − рассрочка − выплата (удалённая и «из общих» не считаются)', () => assert.deepEqual(inv.remaining, { TRY: 1096000, USD: 20200 }));
-ok('инвестор: в списке видна и оплата «из общих денег», но долю она не уменьшает', () => { assert.equal(inv.deductions.length, 3); assert.equal(inv.paid.TRY, 1200000); });
-ok('партнёр: 9 840 ₺ выплачены, осталось 258 $', () => assert.deepEqual(par.remaining, { USD: 25800 }));
-ok('первый месяц — переноса нет', () => assert.deepEqual(inv.carry, {}));
-
-const jan = distribution('2027-01', partners, payouts, pf);
-ok('январь: остаток декабря переходит («осталось с прошлых месяцев»)', () => assert.deepEqual(jan[0].carry, { TRY: 1096000, USD: 20200 }));
-ok('январь: остаток = перенос + доля января', () => assert.deepEqual(jan[0].remaining, { TRY: 1096000 + 700000, USD: 20200 }));
-ok('до начала распределения (ноябрь) — ничего', () => { const nov = distribution('2026-11', partners, payouts, pf); assert.deepEqual(nov[0].share, {}); assert.deepEqual(nov[0].remaining, {}); });
-ok('убыток месяца уменьшает остаток', () => { const d = distribution('2026-12', partners, [], () => ({ TRY: -100000 })); assert.equal(d[0].remaining.TRY, -70000); });
+ok('прибыль в $: 35 000 ₺ по 35 + 1 000 $ = 2 000 $; доля инвестора 70% = 1 400 $', () => assert.equal(inv.share, 140000));
+ok('доля партнёра 30% = 600 $', () => assert.equal(par.share, 60000));
+ok('рассрочка 12 000 ₺ вычитается в $ по курсу декабря = 342,86 $', () => assert.equal(inv.deductions[0].usd, 34286));
+ok('инвестор: осталось = 1 400 − 342,86 − 400 = 657,14 $ (удалённая и «из общих» не уменьшают)', () => assert.equal(inv.remaining, 140000 - 34286 - 40000));
+ok('«из общих денег» видна в списке, но не вычитается', () => { assert.equal(inv.deductions.length, 3); assert.equal(inv.paid, 34286 + 40000); });
+ok('партнёр: 600 $ выплачены — остаток 0', () => assert.equal(par.remaining, 0));
+ok('первый месяц — переноса нет', () => assert.equal(inv.carry, 0));
+const jan = distribution('2027-01', partners, payouts, pf2, rates);
+ok('январь: остаток декабря переходит', () => assert.equal(jan[0].carry, 140000 - 34286 - 40000));
+ok('январь: доля января 36 000 ₺ / 36 × 70% = 700 $', () => assert.equal(jan[0].share, 70000));
+const noRate = distribution('2026-12', partners, [], pf2, []);
+ok('нет курса за декабрь — лиры не переведены, месяц в списке «без курса»', () => { assert.deepEqual(noRate[0].missing, ['2026-12']); assert.equal(noRate[0].share, 70000); });
+ok('до начала распределения (ноябрь) — ничего', () => { const nov = distribution('2026-11', partners, payouts, pf2, rates); assert.equal(nov[0].share, 0); assert.equal(nov[0].remaining, 0); });
+ok('убыток месяца уменьшает остаток', () => { const d = distribution('2026-12', partners, [], () => ({ USD: -100000 }), rates); assert.equal(d[0].remaining, -70000); });
 
 ok('дата платежа: 05.06 → 7-й платёж 05.12', () => assert.equal(paymentDate('2026-06-05', 7), '2026-12-05'));
 ok('дата платежа 31-го: в феврале — последний день', () => assert.equal(paymentDate('2026-01-31', 2), '2026-02-28'));

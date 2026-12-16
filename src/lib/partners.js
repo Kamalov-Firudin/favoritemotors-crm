@@ -5,8 +5,10 @@
 //   • распределение начинается с декабря 2026 (DISTRIBUTION_START);
 //   • прибыль к разделу = общая прибыль месяца из «Отчётов» (по дням аренды − расходы машин − офиса), по валютам;
 //   • выплаты и платежи по рассрочкам вносятся вручную; платёж «за счёт доли» уменьшает остаток этого партнёра;
-//   • невыплаченный остаток переходит на следующий месяц.
+//   • невыплаченный остаток переходит на следующий месяц;
+//   • раздел и выплаты — в $ по курсу месяца (16.12.2026).
 import { isoAdd } from './cash.js';
+import { toTarget, convert } from './fx.js';
 
 export const DISTRIBUTION_START = '2026-12';
 const CURS = ['TRY', 'USD', 'EUR'];
@@ -30,35 +32,41 @@ export function shareOf(profit, pct) {
   return o;
 }
 
-// Распределение за месяц ym.
-//   profitFor(ym) → { TRY: …, USD: … } — общая прибыль месяца (из «Отчётов»)
-//   payouts — все записи partner_payouts
-// → [{ partner, share, carry, deductions: [payout…], paid, remaining }]
-export function distribution(ym, partners, payouts, profitFor, start = DISTRIBUTION_START) {
+// Распределение за месяц ym — ВСЁ В ДОЛЛАРАХ (решение владельца 16.12.2026: выплаты только в $;
+// Касса как есть — в конце месяца лиры меняют на доллары обычным «⇄ Перевод / обмен» и выплачивают в $).
+//   profitFor(ym) → { TRY: …, USD: … } — общая прибыль месяца из «Отчётов» (по валютам)
+//   rates — fx_rates; лиры/евро переводятся в $ по курсу ТОГО месяца
+//   payouts — все записи partner_payouts; выплаты в $, платежи по рассрочке — в валюте договора,
+//             из доли вычитаются в $ по курсу месяца, за который внесены
+// → [{ partner, share, carry, deductions: [{…payout, usd}], paid, remaining, missing: ['2026-12', …] }]
+//   Суммы — числа в центах $. missing — месяцы без курса (тогда часть сумм не переведена и итог неполный).
+export function distribution(ym, partners, payouts, profitFor, rates = [], start = DISTRIBUTION_START) {
   const ps = [...(partners || [])].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
   const pay = live(payouts);
+  const usdOf = (sums, m, miss) => { const r = toTarget(sums, rates, m, 'USD'); if (r.missing.length && !miss.includes(m)) miss.push(m); return r.total; };
+  const payUsd = (x, miss) => {
+    const m = String(x.month).slice(0, 7);
+    if (x.currency === 'USD') return Number(x.amount);
+    const v = convert(rates, m, Number(x.amount), x.currency, 'USD');
+    if (v == null) { if (!miss.includes(m)) miss.push(m); return 0; }
+    return v;
+  };
   const out = [];
   for (const p of ps) {
-    const carry = {};
+    const missing = [];
+    let carry = 0;
     if (ym > start) {
       for (let m = start; m < ym; m = shiftYm(m, 1)) {
-        const sh = shareOf(profitFor(m), p.share_pct);
-        for (const c of Object.keys(sh)) add(carry, c, sh[c]);
-        for (const x of pay) if (x.partner_id === p.id && x.from_share !== false && String(x.month).slice(0, 7) === m) add(carry, x.currency, -Number(x.amount));
+        carry += Math.round(usdOf(profitFor(m), m, missing) * Number(p.share_pct) / 100);
+        for (const x of pay) if (x.partner_id === p.id && x.from_share !== false && String(x.month).slice(0, 7) === m) carry -= payUsd(x, missing);
       }
     }
-    const share = ym >= start ? shareOf(profitFor(ym), p.share_pct) : {};
+    const share = ym >= start ? Math.round(usdOf(profitFor(ym), ym, missing) * Number(p.share_pct) / 100) : 0;
     const deductions = pay.filter((x) => x.partner_id === p.id && String(x.month).slice(0, 7) === ym)
-      .sort((a, b) => (a.pay_date < b.pay_date ? -1 : a.pay_date > b.pay_date ? 1 : a.id - b.id));
-    const paid = {};
-    for (const x of deductions) if (x.from_share !== false) add(paid, x.currency, Number(x.amount));
-    const remaining = {};
-    for (const c of CURS) {
-      const v = (share[c] || 0) + (carry[c] || 0) - (paid[c] || 0);
-      if (v) remaining[c] = v;
-    }
-    for (const c of Object.keys(carry)) if (!carry[c]) delete carry[c];
-    out.push({ partner: p, share, carry, deductions, paid, remaining });
+      .sort((a, b) => (a.pay_date < b.pay_date ? -1 : a.pay_date > b.pay_date ? 1 : a.id - b.id))
+      .map((x) => ({ ...x, usd: payUsd(x, missing) }));
+    const paid = deductions.filter((x) => x.from_share !== false).reduce((a, x) => a + x.usd, 0);
+    out.push({ partner: p, share, carry, deductions, paid, remaining: share + carry - paid, missing: missing.sort() });
   }
   return out;
 }

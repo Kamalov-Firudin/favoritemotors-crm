@@ -126,10 +126,11 @@ ops as (
   union all
   select x.pay_date, coalesce(x.account_id, d.id), x.currency, -x.amount,
          case when x.kind = 'installment' then 'installment_payment' else 'payout' end, x.kind, x.id, null,
-         i.car_id, pr.title, x.note, null
+         c.id, pr.title, x.note, null   -- c.id: тот же тип, что car_id в остальных ветках (тип колонки представления не меняется)
   from public.partner_payouts x
   join public.partners pr on pr.id = x.partner_id
   left join public.installments i on i.id = x.installment_id
+  left join public.cars c on c.id = i.car_id
   left join def d on d.currency = x.currency
   where x.deleted_at is null
 )

@@ -295,6 +295,7 @@ tr:hover td { background: #fbf9f4; }
 .dist .dist-shares b { display: block; height: 100%; }
 .dist .dist-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
 .dist .dist-hint { font-size: 12px; color: #2f5d8a; margin-top: 8px; }
+.dist .dist-warn { background: #fff5d6; border: 1px solid #ecd893; border-radius: 10px; padding: 8px 12px; font-size: 13px; margin: 8px 0; }
 .dist .dist-grid > .dist-who { margin-bottom: 0; }
 .dist .dist-name { font-weight: 800; font-size: 16px; margin-bottom: 6px; }
 .dist .dist-pct { display: inline-block; font-size: 12px; font-weight: 600; background: #ece7dc; border-radius: 20px; padding: 1px 8px; margin-left: 4px; }
