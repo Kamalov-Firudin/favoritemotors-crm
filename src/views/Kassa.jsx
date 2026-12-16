@@ -25,6 +25,15 @@ const cell = (v, cur, color) => (v ? <span className="mono" style={{ color, font
 const th = { textAlign: 'right' };
 const subTd = { background: '#fbf9f4', fontSize: 12.5, color: 'var(--ink-soft)' };
 
+// Списки движений: последние сверху (16.12.2026). «Перешло из прошлого месяца» (adv_in) — первым, «получено заранее» (adv_out) — последним.
+const ADV_RANK = { adv_in: 0, adv_out: 2 };
+const newestFirst = (rows) => [...rows].sort((a, b) => {
+  const ra = ADV_RANK[a.source] ?? 1, rb = ADV_RANK[b.source] ?? 1;
+  if (ra !== rb) return ra - rb;
+  if (a.op_date !== b.op_date) return a.op_date < b.op_date ? 1 : -1;
+  return Number(b.source_id || 0) - Number(a.source_id || 0);
+});
+
 export default function Kassa() {
   const { canWrite, canPurge } = usePerms();
   const todayIso = localToday();
@@ -230,7 +239,7 @@ export default function Kassa() {
                     <td style={th}>{x.transfers ? cell(x.transfers, a.currency, x.transfers > 0 ? GREEN : RED) : cell(0, a.currency)}</td>
                     <td style={th}><b>{fmtMoney(x.end, a.currency)}</b></td>
                   </tr>
-                  {open[k] && rows.map((m) => (
+                  {open[k] && newestFirst(rows).map((m) => (
                     <tr key={m.source + m.source_id}><td colSpan={5} style={subTd}>{fmtDate(m.op_date)} · {movDesc(m)}</td>
                       <td style={{ ...subTd, ...th }}>{cell(m.amount, m.currency, m.amount < 0 ? RED : GREEN)}</td></tr>
                   ))}
@@ -267,7 +276,7 @@ export default function Kassa() {
                           {curs.map((c) => <td key={c} style={th}>{cell(sums[c], c, GREEN)}</td>)}
                           <td style={th}>{Object.keys(debt).length ? Object.entries(debt).map(([c, v]) => <div key={c} className="mono" style={{ color: RED, fontWeight: 600 }}>{fmtMoney(v, c)}</div>) : cell(0)}</td>
                         </tr>
-                        {open[k] && rows.map((m) => (
+                        {open[k] && newestFirst(rows).map((m) => (
                           <tr key={m.source + m.source_id}>
                             <td style={subTd}>&nbsp;&nbsp;&nbsp;{m.source === 'adv_in' || m.source === 'adv_out' ? '' : fmtDate(m.op_date) + ' · '}№{m.rental_id}
                               <span className="muted"> · аренда {fmtDate(m.rental?.issued_at)}–{fmtDate(m.rental?.returned_at || m.rental?.due_at)}</span>
@@ -312,7 +321,7 @@ export default function Kassa() {
                         <td><span className="muted">{open['exp' + c.key] ? '▾ ' : '▸ '}</span>{c.key}</td>
                         {curs.map((cur) => <td key={cur} style={th}>{cell(c.sums[cur], cur, RED)}</td>)}
                       </tr>
-                      {open['exp' + c.key] && c.rows.map((m) => (
+                      {open['exp' + c.key] && newestFirst(c.rows).map((m) => (
                         <tr key={m.source + m.source_id}><td style={subTd}>&nbsp;&nbsp;&nbsp;{fmtDate(m.op_date)} · {m.source === 'car_expense' ? carLabel(m.car_id) + ' · ' : ''}{m.note || ''} <span className="muted">· {accName(m.account_id)}</span></td>
                           {curs.map((cur) => <td key={cur} style={{ ...subTd, ...th }}>{cur === m.currency ? cell(-m.amount, cur) : ''}</td>)}</tr>
                       ))}
