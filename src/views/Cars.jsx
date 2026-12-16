@@ -4,6 +4,8 @@ import { CURRENCIES, toMinor, fromMinor, fmtMoney, fmtDate } from '../App.jsx';
 import { usePerms } from '../lib/perms.js';
 import { toast, confirmDialog } from '../lib/ui.jsx';
 import CarCard from './CarCard.jsx';
+import { InstallmentFields, emptyInstallment, instToRow, forceRow } from './Installments.jsx';
+import { installments as instApi } from '../lib/api.js';
 
 // «Продана» возвращена 15.12.2026 вместе с миграцией migration_cars_sold.sql (sold в cars_status_check,
 // поля sold_at / sale_price / sale_currency). Деньги от продажи — инвестора: в Кассу и прибыль не идут.
@@ -18,12 +20,14 @@ const EMPTY = {
 };
 
 export default function Cars({ onChange }) {
-  const { canWrite, canPurge } = usePerms();
+  const { canWrite, canPurge, role } = usePerms();
+  const isAdmin = role === 'admin';
   const [rows, setRows] = useState([]);
   const [rentals, setRentals] = useState([]);
   const [form, setForm] = useState(null);
   const [history, setHistory] = useState(null);
   const [view, setView] = useState('active'); // active | sold
+  const [inst, setInst] = useState(null); // рассрочка для новой машины (null — без рассрочки)
 
   const load = useCallback(async () => {
     const [c, r] = await Promise.all([carsApi.list(), rentalsApi.list()]);
@@ -48,6 +52,14 @@ export default function Cars({ onChange }) {
         r.status === 'active' || (r.status === 'reserved' && (r.due_at || r.issued_at) >= form.sold_at)));
       if (busy) return toast(`Нельзя отметить «Продана»: у машины ${busy.status === 'active' ? 'активная аренда' : 'бронь'} №${busy.id} (${busy.client_name || ''}, ${busy.issued_at}). Сначала завершите или отмените её.`, 'error');
     }
+    // новая машина в рассрочку: цена покупки = цена по договору
+    let instRow = null;
+    if (!form.id && inst) {
+      const r = instToRow(inst);
+      if (r.error) return toast(r.error);
+      if (r.warn && !(await confirmDialog(r.warn + ' Сохранить как есть?', { okText: 'Сохранить' }))) return;
+      instRow = r.row || forceRow(inst);
+    }
     const t = (v) => (typeof v === 'string' ? v.trim() || null : v);
     const payload = {
       ...form,
@@ -57,7 +69,8 @@ export default function Cars({ onChange }) {
       seats: form.seats ? Number(form.seats) : null,
       mileage: form.mileage ? Number(form.mileage) : 0,
       purchase_date: t(form.purchase_date) || null,
-      purchase_price: toMinor(form.purchase_price),
+      purchase_price: instRow ? instRow.total_amount : toMinor(form.purchase_price),
+      purchase_currency: instRow ? instRow.currency : form.purchase_currency,
       note: t(form.note),
       sold_at: isSold ? form.sold_at : null,
       sale_price: isSold && form.sale_price ? toMinor(form.sale_price) : null,
@@ -65,13 +78,19 @@ export default function Cars({ onChange }) {
     };
     try {
       if (form.id) await carsApi.update(payload);
-      else await carsApi.create(payload);
+      else {
+        const created = await carsApi.create(payload);
+        if (instRow) {
+          try { await instApi.create({ ...instRow, car_id: created.id }); }
+          catch (e) { toast(`Машина добавлена, но рассрочка не сохранилась: ${e.message}. Оформите её в карточке машины → «Рассрочка».`, 'error'); }
+        }
+      }
     } catch (e) {
       const m = String(e?.message || '').match(/PLATE_DUP\|(.*)/);
       if (m) { toast(`Госномер уже используется машиной: ${m[1]}.\nПроверьте — возможно, это та же машина.`, 'error'); return; }
       throw e;
     }
-    setForm(null); await load(); onChange?.();
+    setForm(null); setInst(null); await load(); onChange?.();
   };
 
   const hide = async (c) => {
@@ -124,7 +143,7 @@ export default function Cars({ onChange }) {
       {form && (
         <div className="overlay">
           <div className="modal">
-            <div className="modal-head"><h3>{form.id ? 'Изменить машину' : 'Новая машина'}</h3><button className="x" onClick={() => setForm(null)}>×</button></div>
+            <div className="modal-head"><h3>{form.id ? 'Изменить машину' : 'Новая машина'}</h3><button className="x" onClick={() => { setForm(null); setInst(null); }}>×</button></div>
             <div className="modal-body">
               <div className="field"><label>Марка *</label><input value={form.brand} onChange={set('brand')} placeholder="Hyundai" /></div>
               <div className="field"><label>Модель</label><input value={form.model} onChange={set('model')} placeholder="Accent" /></div>
@@ -143,7 +162,19 @@ export default function Cars({ onChange }) {
               <div className="field"><label>Кол-во мест</label><input value={form.seats} onChange={set('seats')} placeholder="5" /></div>
               <div className="field"></div>
               <div className="field"><label>Дата покупки</label><input type="date" value={form.purchase_date || ''} onChange={set('purchase_date')} /></div>
-              <div className="field"><label>Цена покупки</label><div className="amount-row"><input value={form.purchase_price} onChange={set('purchase_price')} placeholder="0.00" /><select value={form.purchase_currency} onChange={set('purchase_currency')}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></div></div>
+              {!inst && <div className="field"><label>Цена покупки</label><div className="amount-row"><input value={form.purchase_price} onChange={set('purchase_price')} placeholder="0.00" /><select value={form.purchase_currency} onChange={set('purchase_currency')}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></div></div>}
+              {!form.id && isAdmin && (
+                <div className="field full inst-check">
+                  <label>
+                    <input type="checkbox" checked={!!inst} onChange={(e) => setInst(e.target.checked ? { ...emptyInstallment(form.purchase_currency || 'TRY'), down_date: form.purchase_date || '', paid_before: '0' } : null)} />
+                    <span>Куплена в рассрочку</span>
+                  </label>
+                </div>
+              )}
+              {!form.id && inst && <>
+                <InstallmentFields f={inst} setF={setInst} showPaidBefore={false} />
+                <div className="field full hint" style={{ fontSize: 12, color: 'var(--muted)' }}>Цена покупки = цена по договору. Платежи вносятся в «Финансы → Распределение» и уменьшают долю Инвестора.</div>
+              </>}
               {form.status === 'sold' && (<>
                 <div className="field"><label>Дата продажи *</label><input type="date" value={form.sold_at || ''} onChange={set('sold_at')} /></div>
                 <div className="field"><label>Цена продажи</label><div className="amount-row"><input value={form.sale_price} onChange={set('sale_price')} placeholder="0.00" /><select value={form.sale_currency} onChange={set('sale_currency')}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></div></div>
@@ -151,7 +182,7 @@ export default function Cars({ onChange }) {
               </>)}
               <div className="field full"><label>Заметка</label><textarea value={form.note} onChange={set('note')} /></div>
             </div>
-            <div className="modal-foot"><button className="btn ghost" onClick={() => setForm(null)}>Отмена</button><button className="btn" onClick={save}>Сохранить</button></div>
+            <div className="modal-foot"><button className="btn ghost" onClick={() => { setForm(null); setInst(null); }}>Отмена</button><button className="btn" onClick={save}>Сохранить</button></div>
           </div>
         </div>
       )}

@@ -107,6 +107,8 @@ export function advances(rentals, payments, T, nextFrom, nextTo) {
 // ── Касса ────────────────────────────────────────────────────────────────────
 const isTransfer = (m) => m.source === 'transfer_in' || m.source === 'transfer_out';
 const isExpense = (m) => m.source === 'car_expense' || m.source === 'office_expense';
+// выплаты партнёрам и платежи по рассрочкам — уходят из кассы, но это не расходы бизнеса (16.12.2026)
+export const isPayout = (m) => m.source === 'payout' || m.source === 'installment_payment';
 const isReceipt = (m) => m.source === 'payment' || m.source === 'refund';
 
 // accounts: cash_accounts; movements: v_cash_movements с op_date <= to (все до конца периода).
@@ -126,7 +128,7 @@ export function advanceTotals(rentals, payments, from, to) {
 export function computeKassa(accounts, movements, from, to) {
   const acc = {};
   for (const a of accounts) {
-    acc[a.id] = { account: a, start: Number(a.opening_balance || 0), receipts: 0, expenses: 0, transfers: 0, end: 0, started: a.opening_date <= to };
+    acc[a.id] = { account: a, start: Number(a.opening_balance || 0), receipts: 0, expenses: 0, payouts: 0, transfers: 0, end: 0, started: a.opening_date <= to };
   }
   for (const m of movements) {
     const x = acc[m.account_id];
@@ -135,14 +137,15 @@ export function computeKassa(accounts, movements, from, to) {
     if (m.op_date < from) { x.start += amt; continue; }
     if (isTransfer(m)) x.transfers += amt;
     else if (isExpense(m)) x.expenses += -amt;   // расход храним положительным
+    else if (isPayout(m)) x.payouts += -amt;     // выплата — тоже положительной
     else x.receipts += amt;                       // оплаты минус возвраты
   }
   const byCurrency = {};
   for (const x of Object.values(acc)) {
-    x.end = x.start + x.receipts - x.expenses + x.transfers;
+    x.end = x.start + x.receipts - x.expenses - x.payouts + x.transfers;
     const c = x.account.currency;
-    const t = (byCurrency[c] ||= { start: 0, receipts: 0, expenses: 0, transfers: 0, end: 0 });
-    for (const k of ['start', 'receipts', 'expenses', 'transfers', 'end']) t[k] += x[k];
+    const t = (byCurrency[c] ||= { start: 0, receipts: 0, expenses: 0, payouts: 0, transfers: 0, end: 0 });
+    for (const k of ['start', 'receipts', 'expenses', 'payouts', 'transfers', 'end']) t[k] += x[k];
   }
   return { accounts: Object.values(acc), byCurrency };
 }
@@ -229,4 +232,5 @@ export function debtByCar(rentals) {
 export const MOVEMENT_LABELS = {
   payment: 'Оплата', refund: 'Возврат клиенту', car_expense: 'Расход машины',
   office_expense: 'Расход офиса', transfer_out: 'Перевод (ушло)', transfer_in: 'Перевод (пришло)',
+  payout: 'Выплата партнёру', installment_payment: 'Платёж по рассрочке',
 };

@@ -1,0 +1,3 @@
+-- rollback_partners.sql — откат migration_partners.sql: возвращает v_cash_movements без выплат.
+-- Таблицы partners / installments / partner_payouts НЕ удаляются (в них могут быть данные) — только перестают попадать в Кассу.
+-- Чтобы вернуть представление, выполните раздел «5. Все движения денег» из migration_cash_accounts.sql.

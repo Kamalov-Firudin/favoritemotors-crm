@@ -3,6 +3,7 @@ import { fmtMoney, fmtDate, CURRENCIES, toMinor, fromMinor } from '../App.jsx';
 import { carExpenses, officeExpenses, CAR_EXPENSE_CATS, OFFICE_EXPENSE_CATS } from '../lib/api.js';
 import { usePerms } from '../lib/perms.js';
 import { toast, confirmDialog } from '../lib/ui.jsx';
+import { InstallmentPanel } from './Installments.jsx';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -122,7 +123,7 @@ export default function CarCard({ car, rentals: allRentals, onClose, onChange })
 
         {/* Табы */}
         <div style={{ display: 'flex', borderBottom: '1px solid var(--line)', background: 'var(--bg2)' }}>
-          {[['info', 'Информация'], ['history', 'История аренд'], ['expenses', 'Расходы']].map(([key, label]) => (
+          {[['info', 'Информация'], ['history', 'История аренд'], ['expenses', 'Расходы'], ['installment', 'Рассрочка']].map(([key, label]) => (
             <button
               key={key}
               onClick={() => setTab(key)}
@@ -186,6 +187,8 @@ export default function CarCard({ car, rentals: allRentals, onClose, onChange })
         )}
 
         {/* Вкладка: История аренд */}
+        {tab === 'installment' && <InstallmentPanel car={car} />}
+
         {tab === 'history' && (
           <>
             <div style={{ padding: '14px 22px', borderBottom: '1px solid var(--line)' }}>

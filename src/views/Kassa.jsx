@@ -191,6 +191,7 @@ export default function Kassa() {
                 </td></tr>
               ))}
               <tr><td><b>− Расходы</b></td>{curs.map((c) => <td key={c} style={th}>{cell(kassa.byCurrency[c]?.expenses, c, RED)}</td>)}</tr>
+              {curs.some((c) => kassa.byCurrency[c]?.payouts) && <tr><td><b>− Выплаты партнёрам</b> <span className="muted" style={{ fontSize: 12 }}>(и рассрочки; прибыль не уменьшают)</span></td>{curs.map((c) => <td key={c} style={th}>{cell(kassa.byCurrency[c]?.payouts, c, RED)}</td>)}</tr>}
               <tr style={{ background: '#fffbd6' }}><td style={{ fontSize: 17, fontWeight: 800 }}>= Остаток на конец <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>(деньги в кассе)</span></td>{curs.map((c) => <td key={c} style={{ ...th, fontSize: 17, fontWeight: 800 }}>{cell(kassa.byCurrency[c]?.end, c)}</td>)}</tr>
             </tbody>
           </table>
@@ -215,7 +216,7 @@ export default function Kassa() {
         </div>
         <div className="card" style={{ overflowX: 'auto', marginBottom: 18 }}>
           <table>
-            <thead><tr><th>Касса</th><th style={th}>Начало</th><th style={th}>Приход</th><th style={th}>Расход</th><th style={th}>Переводы</th><th style={th}>Конец</th></tr></thead>
+            <thead><tr><th>Касса</th><th style={th}>Начало</th><th style={th}>Приход</th><th style={th}>Расход и выплаты</th><th style={th}>Переводы</th><th style={th}>Конец</th></tr></thead>
             <tbody>{kassa.accounts.map((x) => {
               const a = x.account, k = 'acc' + a.id;
               const rows = movements.filter((m) => m.account_id === a.id && m.op_date >= from && m.op_date <= to);
@@ -225,7 +226,7 @@ export default function Kassa() {
                     <td><span className="muted">{rows.length ? (open[k] ? '▾ ' : '▸ ') : '   '}</span><b>{a.name}</b>{!a.opening_confirmed_at && <span title="Стартовый остаток не подтверждён" style={{ color: RED }}> *</span>}</td>
                     <td style={th}>{cell(x.start, a.currency)}</td>
                     <td style={th}>{cell(x.receipts, a.currency, GREEN)}</td>
-                    <td style={th}>{cell(x.expenses, a.currency, RED)}</td>
+                    <td style={th}>{cell(x.expenses + (x.payouts || 0), a.currency, RED)}</td>
                     <td style={th}>{x.transfers ? cell(x.transfers, a.currency, x.transfers > 0 ? GREEN : RED) : cell(0, a.currency)}</td>
                     <td style={th}><b>{fmtMoney(x.end, a.currency)}</b></td>
                   </tr>

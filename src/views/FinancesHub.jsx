@@ -7,8 +7,9 @@ import Kassa from './Kassa.jsx';
 import FinHistory from './FinHistory.jsx';
 import Finances from './Finances.jsx';
 import Reports from './Reports.jsx';
+import Distribution from './Distribution.jsx';
 
-const TABS = [['kassa', 'Касса'], ['reports', 'Отчёты'], ['history', 'История'], ['old', 'Финансы (как было)']];
+const TABS = [['kassa', 'Касса'], ['reports', 'Отчёты'], ['dist', 'Распределение'], ['history', 'История'], ['old', 'Финансы (как было)']];
 
 export default function FinancesHub() {
   const [tab, setTab] = useState('kassa');
@@ -22,6 +23,7 @@ export default function FinancesHub() {
       </div>
       {tab === 'kassa' && <Kassa />}
       {tab === 'reports' && <Reports />}
+      {tab === 'dist' && <Distribution />}
       {tab === 'history' && <FinHistory />}
       {tab === 'old' && (<>
         <div style={{ background: '#fff9ec', border: '1px solid #e2c98c', color: '#6b4e0f', borderRadius: 8, padding: '8px 12px', fontSize: 12.5, marginBottom: 12 }}>

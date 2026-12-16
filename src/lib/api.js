@@ -3,6 +3,7 @@
 // Все данные идут через Supabase вместо SQLite
 
 import { supabase } from './supabase.js';
+import { installmentReminders } from './partners.js';
 import { toMinor, fromMinor } from './helpers.js';
 
 // ─── Утилиты ──────────────────────────────────────────────────────────────
@@ -441,6 +442,65 @@ export const fxRates = {
   },
 };
 
+// ── Распределение прибыли и рассрочки (16.12.2026) ──
+// Таблицы partners / installments / partner_payouts (migration_partners.sql). Вносить и менять — только админ (RLS).
+// Если таблиц ещё нет — пустые списки, остальная CRM работает.
+const soft = async (q) => { const { data, error } = await q; return error ? [] : data; };
+export const partners = {
+  list: () => soft(supabase.from('partners').select('*').order('sort_order')),
+};
+const cleanInst = (x) => ({
+  car_id: x.car_id, seller: x.seller || null, total_amount: x.total_amount, currency: x.currency,
+  down_payment: x.down_payment || 0, down_date: x.down_date || null, payments_count: x.payments_count,
+  payment_amount: x.payment_amount, first_payment_date: x.first_payment_date, paid_before: x.paid_before || 0,
+  payer: x.payer || 'investor', note: x.note || null,
+});
+export const installments = {
+  list: () => soft(supabase.from('installments').select('*').is('deleted_at', null).order('id')),
+  create: async (x) => {
+    const { data, error } = await supabase.from('installments').insert(cleanInst(x)).select();
+    if (error) throw new Error(error.message);
+    if (!data?.length) throw new Error('Рассрочку может оформить только администратор.');
+    await audit('create', 'installments', data[0].id, `Рассрочка: машина #${x.car_id}, ${x.payments_count} платежей`);
+    return data[0];
+  },
+  update: async (x) => {
+    const { data, error } = await supabase.from('installments').update(cleanInst(x)).eq('id', x.id).select();
+    if (error) throw new Error(error.message);
+    if (!data?.length) throw new Error('Менять рассрочку может только администратор.');
+    await audit('update', 'installments', x.id, `Изменена рассрочка: машина #${x.car_id}`);
+    return data[0];
+  },
+  remove: async (id) => {
+    const { data, error } = await supabase.from('installments').update({ deleted_at: new Date().toISOString() }).eq('id', id).select();
+    if (error) throw new Error(error.message);
+    if (!data?.length) throw new Error('Удалять рассрочку может только администратор.');
+    await audit('delete', 'installments', id, 'Рассрочка удалена (мягко)');
+  },
+};
+export const partnerPayouts = {
+  list: () => soft(supabase.from('partner_payouts').select('*').is('deleted_at', null).order('pay_date')),
+  create: async (x) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    const row = {
+      pay_date: x.pay_date, month: `${x.month}-01`, partner_id: x.partner_id, kind: x.kind,
+      installment_id: x.kind === 'installment' ? x.installment_id : null, amount: x.amount, currency: x.currency,
+      account_id: x.account_id || null, from_share: x.from_share !== false, note: x.note || null, created_by: user?.email || null,
+    };
+    const { data, error } = await supabase.from('partner_payouts').insert(row).select();
+    if (error) throw new Error(error.message);
+    if (!data?.length) throw new Error('Вносить выплаты может только администратор.');
+    await audit('create', 'partner_payouts', data[0].id, `${x.kind === 'installment' ? 'Платёж по рассрочке' : 'Выплата'}: ${(x.amount / 100).toFixed(2)} ${x.currency} за ${x.month}`);
+    return data[0];
+  },
+  remove: async (id) => {
+    const { data, error } = await supabase.from('partner_payouts').update({ deleted_at: new Date().toISOString() }).eq('id', id).select();
+    if (error) throw new Error(error.message);
+    if (!data?.length) throw new Error('Удалять выплаты может только администратор.');
+    await audit('delete', 'partner_payouts', id, 'Выплата удалена (мягко)');
+  },
+};
+
 export const cashAccounts = {
   list: () => q(supabase.from('cash_accounts').select('*').is('deleted_at', null).order('sort_order').order('id')),
   // Стартовый остаток после пересчёта денег: фиксируем сумму, когда и кем сверено.
@@ -537,9 +597,12 @@ export async function getNotifications() {
   const in2Str = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
   const in15Str = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
 
-  const [rentalsData, maintData] = await Promise.all([
+  const [rentalsData, maintData, instData, payData, carsData] = await Promise.all([
     rentals.list(),
     maintenance.list(),
+    installments.list(),
+    partnerPayouts.list(),
+    soft(supabase.from('cars').select('id, name, plate, status')),
   ]);
 
   const notes = [];
@@ -586,6 +649,16 @@ export async function getNotifications() {
       const left = m.oil_next_km - m.current_km;
       notes.push({ id: `oil-${m.id}`, type: left <= 0 ? 'overdue' : 'warn', text: left <= 0 ? `Масло просрочено — ${m.car_name}` : `Замена масла через ${left} км — ${m.car_name}`, sub: `Пробег ${m.current_km?.toLocaleString()} · след. ${m.oil_next_km?.toLocaleString()} км`, tab: 'maintenance' });
     }
+  });
+
+  // Рассрочки: просроченные платежи и платежи в ближайшие 3 дня (проданные машины — тоже, долг остаётся)
+  installmentReminders(instData, payData, carsData, todayStr, 3).forEach(({ inst, car, item, kind }) => {
+    const money = `${(item.amount / 100).toLocaleString('ru-RU')} ${inst.currency}`;
+    notes.push({
+      id: `inst-${inst.id}-${item.n}`, type: kind === 'late' ? 'overdue' : (item.date === todayStr ? 'urgent' : 'warn'),
+      text: kind === 'late' ? `Просрочен платёж по рассрочке — ${car?.name || 'машина #' + inst.car_id}` : `${item.date === todayStr ? 'Сегодня' : fmtDate(item.date)} платёж по рассрочке — ${car?.name || 'машина #' + inst.car_id}`,
+      sub: `${money} · платёж ${item.n} из ${inst.payments_count} · ${fmtDate(item.date)}`, tab: 'finances',
+    });
   });
 
   const order = { overdue: 0, urgent: 1, warn: 2, info: 3 };
