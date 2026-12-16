@@ -80,10 +80,20 @@ export function paymentDate(first, n) {
 
 // График рассрочки: [{ n, date, amount, status: 'paid'|'next'|'late'|'future' }] и итоги.
 // Оплаченными считаются: paid_before первых платежей + по одному на каждую запись платежа в CRM.
+// Полных месяцев (с округлением вверх) от today до due: 16.12 → 10.01 = 1, 16.12 → 16.03 = 3.
+export function monthsLeft(today, due) {
+  if (!due || due < today) return 0;
+  const [y1, m1, d1] = today.split('-').map(Number), [y2, m2, d2] = due.split('-').map(Number);
+  let n = (y2 - y1) * 12 + (m2 - m1);
+  if (d2 > d1) n += 1;
+  return Math.max(1, n);
+}
+
 export function installmentSchedule(inst, payouts, today) {
   const mine = live(payouts).filter((x) => x.installment_id === inst.id && x.kind === 'installment');
   const paidInCrm = mine.length;
   const paidSum = mine.reduce((s, x) => s + Number(x.amount), 0);
+  if (inst.kind === 'flexible') return flexibleSummary(inst, paidSum, today);
   const paidCount = Math.min(inst.payments_count, Number(inst.paid_before || 0) + paidInCrm);
   const items = [];
   let nextMarked = false;
@@ -107,6 +117,23 @@ export function installmentSchedule(inst, payouts, today) {
   };
 }
 
+// Свободная рассрочка: сумма фиксирована, платежи любые, есть только срок «выплатить до».
+function flexibleSummary(inst, paidSum, today) {
+  const total = Number(inst.total_amount);
+  const paidAmount = Number(inst.down_payment || 0) + Number(inst.paid_before_amount || 0) + paidSum;
+  const left = Math.max(0, total - paidAmount);
+  const done = left <= 0;
+  const months = monthsLeft(today, inst.due_date);
+  const overdue = !done && inst.due_date < today;
+  return {
+    flexible: true, items: [], paidCount: null, paidAmount, total, left,
+    pct: total ? Math.min(1, paidAmount / total) : 0,
+    due: inst.due_date, monthsLeft: months, overdue,
+    perMonth: !done && months > 0 ? Math.ceil(left / months) : 0, // подсказка: в среднем в месяц, чтобы уложиться
+    next: null, late: [], done,
+  };
+}
+
 // Напоминания по рассрочкам: просроченные и платежи в ближайшие `days` дней.
 export function installmentReminders(installments, payouts, cars, today, days = 3) {
   const out = [];
@@ -114,6 +141,12 @@ export function installmentReminders(installments, payouts, cars, today, days = 
   for (const inst of live(installments)) {
     const s = installmentSchedule(inst, payouts, today);
     const car = (cars || []).find((c) => c.id === inst.car_id);
+    if (s.flexible) {
+      // свободная: после срока с долгом — просрочка; за 30 дней до срока с долгом — напоминание
+      if (s.overdue) out.push({ inst, car, item: { n: 'due', date: s.due, amount: s.left }, kind: 'late', flexible: true });
+      else if (!s.done && s.due <= isoAdd(today, 30)) out.push({ inst, car, item: { n: 'due', date: s.due, amount: s.left }, kind: 'soon', flexible: true });
+      continue;
+    }
     for (const it of s.late) out.push({ inst, car, item: it, kind: 'late' });
     const soon = s.items.find((x) => x.status === 'next' && x.date <= until);
     if (soon) out.push({ inst, car, item: soon, kind: 'soon' });

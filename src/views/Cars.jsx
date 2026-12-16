@@ -4,7 +4,7 @@ import { CURRENCIES, toMinor, fromMinor, fmtMoney, fmtDate } from '../App.jsx';
 import { usePerms } from '../lib/perms.js';
 import { toast, confirmDialog } from '../lib/ui.jsx';
 import CarCard from './CarCard.jsx';
-import { InstallmentFields, emptyInstallment, instToRow, forceRow } from './Installments.jsx';
+import { InstallmentFields, emptyInstallment, instToRow, forceRow, instFromRow } from './Installments.jsx';
 import { installments as instApi } from '../lib/api.js';
 
 // «Продана» возвращена 15.12.2026 вместе с миграцией migration_cars_sold.sql (sold в cars_status_check,
@@ -27,18 +27,25 @@ export default function Cars({ onChange }) {
   const [form, setForm] = useState(null);
   const [history, setHistory] = useState(null);
   const [view, setView] = useState('active'); // active | sold
-  const [inst, setInst] = useState(null); // рассрочка для новой машины (null — без рассрочки)
+  const [inst, setInst] = useState(null); // рассрочка в форме (null — без рассрочки)
+  const [instList, setInstList] = useState([]); // оформленные рассрочки (для окна «Изменить»)
 
   const load = useCallback(async () => {
-    const [c, r] = await Promise.all([carsApi.list(), rentalsApi.list()]);
-    setRows(c); setRentals(r);
+    const [c, r, i] = await Promise.all([carsApi.list(), rentalsApi.list(), instApi.list().catch(() => [])]);
+    setRows(c); setRentals(r); setInstList(i || []);
   }, []);
   useEffect(() => { load(); }, [load]);
 
   const shown = rows.filter((c) => (view === 'sold' ? c.status === 'sold' : c.status !== 'sold'));
 
   const openNew = () => setForm({ ...EMPTY });
-  const openEdit = (c) => setForm({ ...EMPTY, ...c, purchase_price: c.purchase_price ? fromMinor(c.purchase_price) : '', sale_price: c.sale_price ? fromMinor(c.sale_price) : '', sold_at: c.sold_at || '', sale_currency: c.sale_currency || 'TRY' });
+  const instOf = (carId) => instList.find((x) => x.car_id === carId) || null;
+  const openEdit = (c) => {
+    const ex = instOf(c.id);
+    setInst(ex ? { ...instFromRow(ex), _payTouched: true } : null);
+    openEditForm(c);
+  };
+  const openEditForm = (c) => setForm({ ...EMPTY, ...c, purchase_price: c.purchase_price ? fromMinor(c.purchase_price) : '', sale_price: c.sale_price ? fromMinor(c.sale_price) : '', sold_at: c.sold_at || '', sale_currency: c.sale_currency || 'TRY' });
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
@@ -54,12 +61,15 @@ export default function Cars({ onChange }) {
     }
     // новая машина в рассрочку: цена покупки = цена по договору
     let instRow = null;
-    if (!form.id && inst) {
+    const existingInst = form.id ? instOf(form.id) : null;
+    if (inst) {
       const r = instToRow(inst);
       if (r.error) return toast(r.error);
       if (r.warn && !(await confirmDialog(r.warn + ' Сохранить как есть?', { okText: 'Сохранить' }))) return;
       instRow = r.row || forceRow(inst);
     }
+    // галочку сняли у оформленной рассрочки — спросить
+    if (existingInst && !inst && !(await confirmDialog('Убрать рассрочку у этой машины? График и отметка рассрочки исчезнут; уже внесённые платежи в «Распределении» останутся.', { okText: 'Убрать', danger: true }))) return;
     const t = (v) => (typeof v === 'string' ? v.trim() || null : v);
     const payload = {
       ...form,
@@ -77,8 +87,14 @@ export default function Cars({ onChange }) {
       sale_currency: isSold && form.sale_price ? form.sale_currency : null,
     };
     try {
-      if (form.id) await carsApi.update(payload);
-      else {
+      if (form.id) {
+        await carsApi.update(payload);
+        try {
+          if (instRow && existingInst) await instApi.update({ ...instRow, id: existingInst.id, car_id: form.id });
+          else if (instRow) await instApi.create({ ...instRow, car_id: form.id });
+          else if (existingInst) await instApi.remove(existingInst.id);
+        } catch (e) { toast(`Машина сохранена, но рассрочка нет: ${e.message}`, 'error'); }
+      } else {
         const created = await carsApi.create(payload);
         if (instRow) {
           try { await instApi.create({ ...instRow, car_id: created.id }); }
@@ -163,16 +179,16 @@ export default function Cars({ onChange }) {
               <div className="field"></div>
               <div className="field"><label>Дата покупки</label><input type="date" value={form.purchase_date || ''} onChange={set('purchase_date')} /></div>
               {!inst && <div className="field"><label>Цена покупки</label><div className="amount-row"><input value={form.purchase_price} onChange={set('purchase_price')} placeholder="0.00" /><select value={form.purchase_currency} onChange={set('purchase_currency')}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></div></div>}
-              {!form.id && isAdmin && (
+              {isAdmin && (
                 <div className="field full inst-check">
                   <label>
-                    <input type="checkbox" checked={!!inst} onChange={(e) => setInst(e.target.checked ? { ...emptyInstallment(form.purchase_currency || 'TRY'), down_date: form.purchase_date || '', paid_before: '0' } : null)} />
+                    <input type="checkbox" checked={!!inst} onChange={(e) => setInst(e.target.checked ? (form.id && instOf(form.id) ? { ...instFromRow(instOf(form.id)), _payTouched: true } : { ...emptyInstallment(form.purchase_currency || 'TRY'), down_date: form.purchase_date || '', paid_before: '0' }) : null)} />
                     <span>Куплена в рассрочку</span>
                   </label>
                 </div>
               )}
-              {!form.id && inst && <>
-                <InstallmentFields f={inst} setF={setInst} showPaidBefore={false} />
+              {isAdmin && inst && <>
+                <InstallmentFields f={inst} setF={setInst} showPaidBefore={!!form.id} />
                 <div className="field full hint" style={{ fontSize: 12, color: 'var(--muted)' }}>Цена покупки = цена по договору. Платежи вносятся в «Финансы → Распределение» и уменьшают долю Инвестора.</div>
               </>}
               {form.status === 'sold' && (<>

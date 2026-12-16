@@ -479,3 +479,17 @@ tr:hover td { background: #fbf9f4; }
   .m-sheet-foot { border-top: 1px solid rgba(255,255,255,.12); margin-top: 6px; padding-top: 6px; display: flex; flex-direction: column; }
   .m-sheet-foot button { font-size: 14px; color: var(--rail-soft); }
 }
+
+/* вид рассрочки: два варианта-переключателя (16.12.2026) */
+.inst-kind { display: flex; gap: 0; border: 1px solid var(--line, #ddd); border-radius: 10px; overflow: hidden; }
+.inst-kind button { flex: 1; padding: 9px 10px; border: 0; background: transparent; font: inherit; font-size: 14px; cursor: pointer; color: var(--muted); }
+.inst-kind button + button { border-left: 1px solid var(--line, #ddd); }
+.inst-kind button.on { background: var(--ink, #1c1b19); color: #fff; font-weight: 600; }
+@media (max-width: 520px) { .inst-kind button { font-size: 13px; padding: 9px 6px; } }
+.inst-tab { padding: 16px 22px; }
+@media (max-width: 640px) { .inst-tab { padding: 14px 16px; } }
+/* вкладки карточки машины на телефоне: 4 вкладки влезают, окно не сдвигается вбок */
+@media (max-width: 640px) {
+  .car-tabs { overflow-x: auto; scrollbar-width: none; }
+  .car-tabs button { flex: 1 0 auto; padding: 10px 10px !important; }
+}

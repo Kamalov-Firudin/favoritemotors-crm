@@ -122,7 +122,7 @@ export default function CarCard({ car, rentals: allRentals, onClose, onChange })
         </div>
 
         {/* Табы */}
-        <div style={{ display: 'flex', borderBottom: '1px solid var(--line)', background: 'var(--bg2)' }}>
+        <div className="car-tabs" style={{ display: 'flex', borderBottom: '1px solid var(--line)', background: 'var(--bg2)' }}>
           {[['info', 'Информация'], ['history', 'История аренд'], ['expenses', 'Расходы'], ['installment', 'Рассрочка']].map(([key, label]) => (
             <button
               key={key}
@@ -187,7 +187,7 @@ export default function CarCard({ car, rentals: allRentals, onClose, onChange })
         )}
 
         {/* Вкладка: История аренд */}
-        {tab === 'installment' && <InstallmentPanel car={car} />}
+        {tab === 'installment' && <div className="inst-tab"><InstallmentPanel car={car} /></div>}
 
         {tab === 'history' && (
           <>

@@ -6,7 +6,7 @@
 // Платежи по рассрочке — не «расходы машины», а выплаты за счёт доли (Финансы → Распределение).
 import { useEffect, useState } from 'react';
 import { installments as instApi, partnerPayouts, cars as carsApi } from '../lib/api.js';
-import { installmentSchedule } from '../lib/partners.js';
+import { installmentSchedule, paymentDate } from '../lib/partners.js';
 import { fmtMoney, fmtDate, toMinor, fromMinor, CURRENCIES } from '../lib/helpers.js';
 import { usePerms } from '../lib/perms.js';
 import { toast, confirmDialog } from '../lib/ui.jsx';
@@ -14,17 +14,31 @@ import { toast, confirmDialog } from '../lib/ui.jsx';
 const MONTHS = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 
 export const emptyInstallment = (currency = 'TRY') => ({
-  seller: '', total_amount: '', currency, down_payment: '', down_date: '', payments_count: '', payment_amount: '',
-  first_payment_date: '', paid_before: '0', note: '',
+  kind: 'fixed', seller: '', total_amount: '', currency, down_payment: '', down_date: '', payments_count: '', payment_amount: '',
+  first_payment_date: '', paid_before: '0', due_date: '', term_months: '', paid_before_amount: '', note: '',
 });
 export const instFromRow = (x) => ({
-  ...x, total_amount: fromMinor(x.total_amount), down_payment: x.down_payment ? fromMinor(x.down_payment) : '',
-  payment_amount: fromMinor(x.payment_amount), payments_count: String(x.payments_count), paid_before: String(x.paid_before || 0),
+  ...x, kind: x.kind || 'fixed', total_amount: fromMinor(x.total_amount), down_payment: x.down_payment ? fromMinor(x.down_payment) : '',
+  payment_amount: x.payment_amount ? fromMinor(x.payment_amount) : '', payments_count: x.payments_count ? String(x.payments_count) : '',
+  paid_before: String(x.paid_before || 0), first_payment_date: x.first_payment_date || '',
+  due_date: x.due_date || '', term_months: '', paid_before_amount: x.paid_before_amount ? fromMinor(x.paid_before_amount) : '',
   down_date: x.down_date || '', seller: x.seller || '', note: x.note || '',
 });
+const base = (f) => ({ kind: f.kind || 'fixed', seller: f.seller?.trim() || null, total_amount: toMinor(f.total_amount), currency: f.currency,
+  down_payment: toMinor(f.down_payment), down_date: f.down_date || null, payer: 'investor', note: f.note?.trim() || null });
+// срок в месяцах → дата «выплатить до» (от даты договора, иначе от сегодня)
+export const dueFromTerm = (start, months) => paymentDate(start || new Date().toISOString().slice(0, 10), Number(months) + 1);
 
 // Проверка и перевод формы в запись базы. Возвращает { row } или { error }.
 export function instToRow(f) {
+  if (f.kind === 'flexible') {
+    const total = toMinor(f.total_amount), down = toMinor(f.down_payment), before = toMinor(f.paid_before_amount);
+    if (!(total > 0)) return { error: 'Укажите сумму по договору' };
+    if (!f.due_date) return { error: 'Укажите срок или дату «выплатить до»' };
+    if (down + before > total) return { error: 'Первый взнос + уже оплачено больше суммы по договору — проверьте цифры' };
+    return { row: { ...base(f), due_date: f.due_date, paid_before_amount: before,
+      payments_count: null, payment_amount: null, first_payment_date: null, paid_before: 0 } };
+  }
   const total = toMinor(f.total_amount), pay = toMinor(f.payment_amount), down = toMinor(f.down_payment);
   const cnt = parseInt(f.payments_count, 10), before = parseInt(f.paid_before || '0', 10);
   if (!(total > 0)) return { error: 'Укажите цену по договору' };
@@ -35,8 +49,8 @@ export function instToRow(f) {
   if (down + cnt * pay < total * 0.98 || down + cnt * pay > total * 1.02) {
     return { warn: `Первый взнос + ${cnt} × платёж = ${fmtMoney(down + cnt * pay, f.currency)}, а цена по договору ${fmtMoney(total, f.currency)}. Проверьте цифры.`, row: null };
   }
-  return { row: { seller: f.seller?.trim() || null, total_amount: total, currency: f.currency, down_payment: down, down_date: f.down_date || null,
-    payments_count: cnt, payment_amount: pay, first_payment_date: f.first_payment_date, paid_before: before, payer: 'investor', note: f.note?.trim() || null } };
+  return { row: { ...base(f), kind: 'fixed', payments_count: cnt, payment_amount: pay, first_payment_date: f.first_payment_date, paid_before: before,
+    due_date: null, paid_before_amount: 0 } };
 }
 
 export function InstallmentFields({ f, setF, showPaidBefore = true }) {
@@ -48,10 +62,36 @@ export function InstallmentFields({ f, setF, showPaidBefore = true }) {
       if (t > 0 && c > 0) next.payment_amount = fromMinor(Math.round((t - d) / c));
     }
     if (k === 'payment_amount') next._payTouched = true;
+    // свободная: срок в месяцах ↔ «выплатить до»
+    if (k === 'term_months' || k === 'down_date') {
+      const m = parseInt(next.term_months, 10);
+      if (m > 0) next.due_date = dueFromTerm(next.down_date, m);
+    }
+    if (k === 'due_date') next.term_months = '';
     setF(next);
   };
+  const flex = f.kind === 'flexible';
   return (<>
+    <div className="field full">
+      <label>Вид рассрочки</label>
+      <div className="seg inst-kind">
+        <button type="button" className={!flex ? 'on' : ''} onClick={() => setF({ ...f, kind: 'fixed' })}>Фиксированные платежи</button>
+        <button type="button" className={flex ? 'on' : ''} onClick={() => setF({ ...f, kind: 'flexible' })}>Свободные платежи</button>
+      </div>
+      <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{flex ? 'Сумма по договору фиксирована, платите любую сумму в любой месяц — главное уложиться в срок.' : 'Одинаковые платежи по графику, например 12 × 12 000 ₺.'}</div>
+    </div>
     <div className="field full"><label>Продавец / банк</label><input value={f.seller} onChange={set('seller')} placeholder="Otokoç, Borusan, банк…" /></div>
+    {flex ? (<>
+      <div className="field"><label>Сумма по договору *</label>
+        <div className="amount-row"><input inputMode="decimal" value={f.total_amount} onChange={set('total_amount')} placeholder="полная сумма" />
+          <select value={f.currency} onChange={set('currency')}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></div></div>
+      <div className="field"><label>Первый взнос</label><input inputMode="decimal" value={f.down_payment} onChange={set('down_payment')} placeholder="0" /></div>
+      <div className="field"><label>Дата договора</label><input type="date" value={f.down_date} onChange={set('down_date')} /></div>
+      <div className="field"><label>Срок, месяцев</label><input inputMode="numeric" value={f.term_months} onChange={set('term_months')} placeholder="10" /></div>
+      <div className="field"><label>Выплатить до *</label><input type="date" value={f.due_date} onChange={set('due_date')} /></div>
+      {showPaidBefore && <div className="field"><label>Уже оплачено до CRM (сумма)</label><input inputMode="decimal" value={f.paid_before_amount} onChange={set('paid_before_amount')} placeholder="0" /></div>}
+      <div className="field full"><label>Заметка</label><input value={f.note} onChange={set('note')} placeholder="номер договора и т. п." /></div>
+    </>) : (<>
     <div className="field"><label>Цена по договору *</label>
       <div className="amount-row"><input inputMode="decimal" value={f.total_amount} onChange={set('total_amount')} placeholder="полная, со всеми платежами" />
         <select value={f.currency} onChange={set('currency')}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></div></div>
@@ -62,6 +102,7 @@ export function InstallmentFields({ f, setF, showPaidBefore = true }) {
     <div className="field"><label>Дата первого платежа *</label><input type="date" value={f.first_payment_date} onChange={set('first_payment_date')} /></div>
     {showPaidBefore && <div className="field"><label>Уже оплачено платежей</label><input inputMode="numeric" value={f.paid_before} onChange={set('paid_before')} /></div>}
     <div className="field full"><label>Заметка</label><input value={f.note} onChange={set('note')} placeholder="номер договора и т. п." /></div>
+    </>)}
   </>);
 }
 
@@ -99,8 +140,8 @@ export function InstallmentModal({ car, existing, onClose, onSaved }) {
 }
 // запись без проверки сходимости сумм (владелец подтвердил)
 export function forceRow(f) {
-  return { seller: f.seller?.trim() || null, total_amount: toMinor(f.total_amount), currency: f.currency, down_payment: toMinor(f.down_payment), down_date: f.down_date || null,
-    payments_count: parseInt(f.payments_count, 10), payment_amount: toMinor(f.payment_amount), first_payment_date: f.first_payment_date, paid_before: parseInt(f.paid_before || '0', 10), payer: 'investor', note: f.note?.trim() || null };
+  return { ...base(f), kind: 'fixed', payments_count: parseInt(f.payments_count, 10), payment_amount: toMinor(f.payment_amount), first_payment_date: f.first_payment_date,
+    paid_before: parseInt(f.paid_before || '0', 10), due_date: null, paid_before_amount: 0 };
 }
 
 export function InstallmentPanel({ car }) {
@@ -131,6 +172,45 @@ export function InstallmentPanel({ car }) {
     if (!(await confirmDialog('Удалить рассрочку? График уберётся. Уже внесённые платежи останутся в Кассе и Распределении.', { danger: true, okText: 'Удалить' }))) return;
     try { await instApi.remove(inst.id); toast('Рассрочка удалена'); load(); } catch (e) { toast(String(e.message || e)); }
   };
+  const pays = mine.length > 0 && (
+    <div className="inst-pays">
+      <b style={{ fontSize: 13 }}>Платежи в CRM</b>
+      {mine.map((x) => <div key={x.id}><span>{fmtDate(x.pay_date)}{x.from_share === false ? ' · из общих денег' : ''}</span><span className="mono">{fmtMoney(x.amount, x.currency)}</span></div>)}
+    </div>
+  );
+  const adminBtns = isAdmin && <div style={{ display: 'flex', gap: 8, marginTop: 10 }}><button className="btn ghost sm" onClick={() => setEdit(true)}>Изменить</button><button className="btn ghost sm" onClick={remove}>Удалить</button></div>;
+  const modal = edit && <InstallmentModal car={car} existing={inst} onClose={() => setEdit(false)} onSaved={() => { setEdit(false); load(); }} />;
+
+  if (s.flexible) return (
+    <div className="inst">
+      <div className="inst-grid">
+        <div>
+          {[['Вид', 'Свободные платежи'], ['Продавец', inst.seller || '—'], ['Сумма по договору', fmtMoney(inst.total_amount, inst.currency)],
+            ['Первый взнос', inst.down_payment ? `${fmtMoney(inst.down_payment, inst.currency)}${inst.down_date ? ' · ' + fmtDate(inst.down_date) : ''}` : '—'],
+            ['Выплатить до', fmtDate(inst.due_date)],
+            ...(inst.paid_before_amount ? [['Оплачено до CRM', fmtMoney(inst.paid_before_amount, inst.currency)]] : []),
+            ['Чьи деньги', 'Инвестор (из его доли)']].map(([l, v]) => (
+            <div key={l} className="inst-line"><span className="muted">{l}</span><span>{v}</span></div>
+          ))}
+        </div>
+        <div>
+          <div>Выплачено <b>{fmtMoney(s.paidAmount, inst.currency)}</b> из {fmtMoney(s.total, inst.currency)}</div>
+          <div className="inst-prog"><b style={{ width: `${Math.round(s.pct * 100)}%` }} /></div>
+          {s.done ? <div style={{ color: 'var(--ok)', fontWeight: 700 }}>Рассрочка выплачена ✓</div> : (<>
+            <div>Осталось <b>{fmtMoney(s.left, inst.currency)}</b></div>
+            {s.overdue
+              ? <div style={{ color: 'var(--warn)', fontWeight: 600 }}>Срок прошёл {fmtDate(s.due)}, долг не закрыт</div>
+              : <div>До конца срока <b>{s.monthsLeft} мес.</b> → чтобы уложиться, в среднем <b>{fmtMoney(s.perMonth, inst.currency)}/мес.</b></div>}
+            <div className="muted" style={{ fontSize: 12 }}>Это подсказка, а не обязательный платёж.</div>
+          </>)}
+        </div>
+      </div>
+      {pays || <div className="muted" style={{ fontSize: 13 }}>Платежей в CRM пока нет.</div>}
+      <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>Платёж любой суммы вносится в «Финансы → Распределение → + Платёж по рассрочке».</div>
+      {adminBtns}{modal}
+    </div>
+  );
+
   return (
     <div className="inst">
       <div className="inst-grid">
@@ -155,15 +235,9 @@ export function InstallmentPanel({ car }) {
         {s.items.map((it) => <div key={it.n} className={it.status} title={`Платёж ${it.n}: ${fmtDate(it.date)} — ${fmtMoney(it.amount, inst.currency)}`}>{MONTHS[Number(it.date.slice(5, 7)) - 1]}<br /><small>{it.date.slice(2, 4)}</small></div>)}
       </div>
       <div className="muted" style={{ fontSize: 12 }}>зелёный — оплачен · рамка — следующий · красный — просрочен · серый — впереди</div>
-      {mine.length > 0 && (
-        <div className="inst-pays">
-          <b style={{ fontSize: 13 }}>Платежи в CRM</b>
-          {mine.map((x) => <div key={x.id}><span>{fmtDate(x.pay_date)}{x.from_share === false ? ' · из общих денег' : ''}</span><span className="mono">{fmtMoney(x.amount, x.currency)}</span></div>)}
-        </div>
-      )}
+      {pays}
       <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>Платёж вносится в «Финансы → Распределение → + Платёж по рассрочке». Цена покупки машины = цена по договору, поэтому окупаемость в «Отчётах» считается правильно.</div>
-      {isAdmin && <div style={{ display: 'flex', gap: 8, marginTop: 10 }}><button className="btn ghost sm" onClick={() => setEdit(true)}>Изменить</button><button className="btn ghost sm" onClick={remove}>Удалить</button></div>}
-      {edit && <InstallmentModal car={car} existing={inst} onClose={() => setEdit(false)} onSaved={() => { setEdit(false); load(); }} />}
+      {adminBtns}{modal}
     </div>
   );
 }

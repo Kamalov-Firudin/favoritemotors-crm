@@ -64,7 +64,7 @@ function PayoutModal({ kind, partner, partnersList, month, insts, cars, accounts
           {isInst ? (
             <div className="field full"><label>Машина *</label>
               <select value={f.installment_id} onChange={set('installment_id')}>
-                {insts.map((i) => { const s = installmentSchedule(i, payouts, today); return <option key={i.id} value={i.id}>{carName(i)} — {s.done ? 'выплачена' : `платёж ${s.paidCount + 1} из ${i.payments_count}`}</option>; })}
+                {insts.map((i) => { const s = installmentSchedule(i, payouts, today); return <option key={i.id} value={i.id}>{carName(i)} — {s.done ? 'выплачена' : s.flexible ? `осталось ${fmtMoney(s.left, i.currency)}` : `платёж ${s.paidCount + 1} из ${i.payments_count}`}</option>; })}
               </select></div>
           ) : (
             <div className="field full"><label>Кому *</label>
@@ -212,7 +212,7 @@ export default function Distribution() {
                 <tr key={x.id}>
                   <td><b>{fmtDate(x.pay_date)}</b></td>
                   <td>{p?.title}{' '}{x.kind === 'installment'
-                    ? <span className="dist-tag inst">рассрочка {carOf(x.installment_id)}{s ? ` · ${s.paidCount} из ${inst.payments_count}` : ''}</span>
+                    ? <span className="dist-tag inst">рассрочка {carOf(x.installment_id)}{s && !s.flexible ? ` · ${s.paidCount} из ${inst.payments_count}` : ''}</span>
                     : <span className="dist-tag">выплата</span>}{x.from_share === false && <span className="dist-tag grey">из общих</span>}{x.note ? <div className="muted" style={{ fontSize: 12 }}>{x.note}</div> : null}</td>
                   <td>{accName(x.account_id, x.currency)}</td>
                   <td className="num mono">{fmtMoney(x.amount, x.currency)}</td>

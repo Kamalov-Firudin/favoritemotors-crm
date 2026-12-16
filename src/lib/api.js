@@ -451,8 +451,9 @@ export const partners = {
 };
 const cleanInst = (x) => ({
   car_id: x.car_id, seller: x.seller || null, total_amount: x.total_amount, currency: x.currency,
-  down_payment: x.down_payment || 0, down_date: x.down_date || null, payments_count: x.payments_count,
-  payment_amount: x.payment_amount, first_payment_date: x.first_payment_date, paid_before: x.paid_before || 0,
+  kind: x.kind || 'fixed', due_date: x.due_date || null, paid_before_amount: x.paid_before_amount || 0,
+  down_payment: x.down_payment || 0, down_date: x.down_date || null, payments_count: x.payments_count ?? null,
+  payment_amount: x.payment_amount ?? null, first_payment_date: x.first_payment_date || null, paid_before: x.paid_before || 0,
   payer: x.payer || 'investor', note: x.note || null,
 });
 export const installments = {
@@ -461,7 +462,7 @@ export const installments = {
     const { data, error } = await supabase.from('installments').insert(cleanInst(x)).select();
     if (error) throw new Error(error.message);
     if (!data?.length) throw new Error('Рассрочку может оформить только администратор.');
-    await audit('create', 'installments', data[0].id, `Рассрочка: машина #${x.car_id}, ${x.payments_count} платежей`);
+    await audit('create', 'installments', data[0].id, `Рассрочка: машина #${x.car_id}, ${x.kind === 'flexible' ? 'свободные платежи до ' + x.due_date : x.payments_count + ' платежей'}`);
     return data[0];
   },
   update: async (x) => {
@@ -652,8 +653,16 @@ export async function getNotifications() {
   });
 
   // Рассрочки: просроченные платежи и платежи в ближайшие 3 дня (проданные машины — тоже, долг остаётся)
-  installmentReminders(instData, payData, carsData, todayStr, 3).forEach(({ inst, car, item, kind }) => {
+  installmentReminders(instData, payData, carsData, todayStr, 3).forEach(({ inst, car, item, kind, flexible }) => {
     const money = `${(item.amount / 100).toLocaleString('ru-RU')} ${inst.currency}`;
+    if (flexible) {
+      notes.push({
+        id: `inst-${inst.id}-due`, type: kind === 'late' ? 'overdue' : 'warn',
+        text: kind === 'late' ? `Срок рассрочки прошёл, долг не закрыт — ${car?.name || 'машина #' + inst.car_id}` : `Скоро конец срока рассрочки — ${car?.name || 'машина #' + inst.car_id}`,
+        sub: `осталось ${money} · выплатить до ${fmtDate(item.date)}`, tab: 'finances',
+      });
+      return;
+    }
     notes.push({
       id: `inst-${inst.id}-${item.n}`, type: kind === 'late' ? 'overdue' : (item.date === todayStr ? 'urgent' : 'warn'),
       text: kind === 'late' ? `Просрочен платёж по рассрочке — ${car?.name || 'машина #' + inst.car_id}` : `${item.date === todayStr ? 'Сегодня' : fmtDate(item.date)} платёж по рассрочке — ${car?.name || 'машина #' + inst.car_id}`,

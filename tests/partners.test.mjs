@@ -1,6 +1,6 @@
 // Распределение прибыли 70/30 и рассрочки. Запуск: npm test
 import assert from 'node:assert/strict';
-import { distribution, shareOf, installmentSchedule, paymentDate, installmentReminders, shiftYm } from '../src/lib/partners.js';
+import { distribution, shareOf, installmentSchedule, paymentDate, installmentReminders, shiftYm, monthsLeft } from '../src/lib/partners.js';
 
 let n = 0; const ok = (name, f) => { f(); n++; console.log('✓', name); };
 const partners = [{ id: 1, role: 'investor', title: 'Инвестор', share_pct: 70, sort_order: 1 }, { id: 2, role: 'partner', title: 'Партнёр', share_pct: 30, sort_order: 2 }];
@@ -74,3 +74,40 @@ import { computeKassa } from '../src/lib/cash.js';
   ok('Касса: конец = начало + приход − расходы − выплаты', () => assert.equal(k.end, 10000000 + 5000000 - 1000000 - 2184000));
 }
 console.log(`Итого проверок: ${n}`);
+
+// ── Свободная рассрочка (16.12.2026) ──
+ok('monthsLeft: месяцы до срока, с округлением вверх', () => {
+  assert.equal(monthsLeft('2026-12-16', '2027-10-16'), 10);
+  assert.equal(monthsLeft('2026-12-16', '2027-10-20'), 11);
+  assert.equal(monthsLeft('2026-12-16', '2026-12-20'), 1);
+  assert.equal(monthsLeft('2026-12-16', '2026-12-01'), 0);
+});
+const FLEX = { id: 50, car_id: 9, kind: 'flexible', total_amount: 4000000, currency: 'USD', down_payment: 0, paid_before_amount: 200000, due_date: '2027-10-16' };
+ok('свободная рассрочка: оплачено = взнос + до CRM + платежи любой суммы', () => {
+  const pays = [
+    { installment_id: 50, kind: 'installment', amount: 200000, currency: 'USD' },
+    { installment_id: 50, kind: 'installment', amount: 1000000, currency: 'USD' },
+    { installment_id: 50, kind: 'installment', amount: 999, currency: 'USD', deleted_at: '2026-12-01' },
+  ];
+  const s = installmentSchedule(FLEX, pays, '2026-12-16');
+  assert.equal(s.flexible, true);
+  assert.equal(s.paidAmount, 1400000);
+  assert.equal(s.left, 2600000);
+  assert.equal(s.monthsLeft, 10);
+  assert.equal(s.perMonth, 260000);
+  assert.equal(s.overdue, false);
+  assert.deepEqual(s.items, []);
+});
+ok('свободная рассрочка: просрочка только после срока и с долгом; выплачена — без напоминаний', () => {
+  assert.equal(installmentSchedule(FLEX, [], '2027-10-17').overdue, true);
+  const paid = [{ installment_id: 50, kind: 'installment', amount: 3800000 }];
+  const s = installmentSchedule(FLEX, paid, '2027-11-01');
+  assert.equal(s.done, true); assert.equal(s.overdue, false);
+  assert.equal(installmentReminders([FLEX], paid, [], '2027-11-01').length, 0);
+});
+ok('свободная рассрочка: напоминание за 30 дней до срока и после срока', () => {
+  assert.equal(installmentReminders([FLEX], [], [], '2027-08-01').length, 0);
+  const soon = installmentReminders([FLEX], [], [], '2027-09-20');
+  assert.equal(soon.length, 1); assert.equal(soon[0].kind, 'soon'); assert.equal(soon[0].item.amount, 3800000);
+  assert.equal(installmentReminders([FLEX], [], [], '2027-10-20')[0].kind, 'late');
+});
