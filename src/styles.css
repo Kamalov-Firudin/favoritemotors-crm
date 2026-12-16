@@ -493,3 +493,12 @@ tr:hover td { background: #fbf9f4; }
   .car-tabs { overflow-x: auto; scrollbar-width: none; }
   .car-tabs button { flex: 1 0 auto; padding: 10px 10px !important; }
 }
+/* сверка с кассой в «Распределении» (16.12.2026) */
+.dist-check .dist-line .mono { text-align: right; }
+.dist-verdict { margin: 10px 0 6px; padding: 9px 12px; border-radius: 10px; font-weight: 600; font-size: 14px; }
+.dist-verdict.ok { background: #e6f0e3; color: #2f5d22; }
+.dist-verdict.bad { background: #f8e3dc; color: #8a2f16; }
+@media (max-width: 640px) {
+  .dist-check .dist-line { flex-wrap: wrap; }
+  .dist-check .dist-line .mono { margin-left: auto; }
+}

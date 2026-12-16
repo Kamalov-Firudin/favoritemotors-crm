@@ -1,6 +1,6 @@
 // Распределение прибыли 70/30 и рассрочки. Запуск: npm test
 import assert from 'node:assert/strict';
-import { distribution, shareOf, installmentSchedule, paymentDate, installmentReminders, shiftYm, monthsLeft } from '../src/lib/partners.js';
+import { distribution, shareOf, installmentSchedule, paymentDate, installmentReminders, shiftYm, monthsLeft, cashCheck, sumUsd } from '../src/lib/partners.js';
 
 let n = 0; const ok = (name, f) => { f(); n++; console.log('✓', name); };
 const partners = [{ id: 1, role: 'investor', title: 'Инвестор', share_pct: 70, sort_order: 1 }, { id: 2, role: 'partner', title: 'Партнёр', share_pct: 30, sort_order: 2 }];
@@ -110,4 +110,33 @@ ok('свободная рассрочка: напоминание за 30 дне
   const soon = installmentReminders([FLEX], [], [], '2027-09-20');
   assert.equal(soon.length, 1); assert.equal(soon[0].kind, 'soon'); assert.equal(soon[0].item.amount, 3800000);
   assert.equal(installmentReminders([FLEX], [], [], '2027-10-20')[0].kind, 'late');
+});
+
+// ── Сверка с кассой (16.12.2026) ──
+const ACC = [{ id: 1, currency: 'USD', opening_balance: 100000, opening_date: '2026-11-01' }, { id: 2, currency: 'TRY', opening_balance: 0, opening_date: '2026-11-01' }];
+// аренда 1: 10 дней 01–10.12, 1000 $, оплачено 1000 $ 01.12 → на 05.12 заработано 500 $, аванс 500 $
+// аренда 2: 10 дней 01–10.12, 10000 ₺, оплачено 2000 ₺ → на 05.12 заработано 5000 ₺, долг 3000 ₺
+const R = [
+  { id: 1, issued_at: '2026-12-01', due_at: '2026-12-11', amount: 100000, currency: 'USD', status: 'active' },
+  { id: 2, issued_at: '2026-12-01', due_at: '2026-12-11', amount: 1000000, currency: 'TRY', status: 'active' },
+  { id: 3, issued_at: '2026-12-01', due_at: '2026-12-11', amount: 500000, currency: 'TRY', status: 'cancelled' },
+];
+const P = [{ rental_id: 1, amount: 100000, currency: 'USD', paid_at: '2026-12-01', kind: 'rental' }, { rental_id: 2, amount: 200000, currency: 'TRY', paid_at: '2026-12-01', kind: 'rental' }];
+const MV = [{ account_id: 1, op_date: '2026-12-01', amount: 100000, source: 'payment' }, { account_id: 2, op_date: '2026-12-01', amount: 200000, source: 'payment' }];
+ok('сверка: в кассе − получено заранее = свободные; долги отдельно; отменённые не считаются', () => {
+  const c = cashCheck({ accounts: ACC, movements: MV, rentals: R, payments: P }, '2026-12-05');
+  assert.deepEqual(c.cash, { USD: 200000, TRY: 200000 });
+  assert.deepEqual(c.adv, { USD: 50000 });
+  assert.deepEqual(c.free, { USD: 150000, TRY: 200000 });
+  assert.deepEqual(c.debts, { TRY: 300000 });
+  assert.equal(c.debtCount, 1);
+});
+ok('сверка: касса с датой открытия позже — не считается', () => {
+  const c = cashCheck({ accounts: [...ACC, { id: 3, currency: 'EUR', opening_balance: 5000, opening_date: '2027-01-01' }], movements: [], rentals: [], payments: [] }, '2026-12-05');
+  assert.deepEqual(c.cash, { USD: 100000 });
+});
+ok('sumUsd: лиры по курсу месяца, без курса — в missing', () => {
+  const rates = [{ month: '2026-12-01', usd_try: 50 }];
+  assert.deepEqual(sumUsd({ USD: 100000, TRY: 500000 }, rates, '2026-12'), { usd: 110000, missing: [] });
+  assert.deepEqual(sumUsd({ USD: 100, EUR: 100 }, rates, '2026-12'), { usd: 100, missing: ['EUR'] });
 });

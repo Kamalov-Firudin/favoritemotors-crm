@@ -7,7 +7,7 @@
 //   • выплаты и платежи по рассрочкам вносятся вручную; платёж «за счёт доли» уменьшает остаток этого партнёра;
 //   • невыплаченный остаток переходит на следующий месяц;
 //   • раздел и выплаты — в $ по курсу месяца (16.12.2026).
-import { isoAdd } from './cash.js';
+import { isoAdd, computeKassa, advances, earnedThrough } from './cash.js';
 import { toTarget, convert } from './fx.js';
 
 export const DISTRIBUTION_START = '2026-12';
@@ -152,4 +152,45 @@ export function installmentReminders(installments, payouts, cars, today, days = 
     if (soon) out.push({ inst, car, item: soon, kind: 'soon' });
   }
   return out;
+}
+
+// ── Сверка с кассой (16.12.2026) ─────────────────────────────────────────────
+// Почему «Прибыль к разделу» ≠ деньги в кассе: касса — все деньги на сегодня (включая остаток прошлых месяцев
+// и оплаты вперёд), прибыль — заработано по дням минус расходы. Сверка показывает, сколько из кассы можно
+// раздать без риска: в кассе − получено заранее (за дни после T, это деньги клиентов за будущие дни).
+// Долги клиентов (заработано, но не оплачено) — ещё придут; в «свободные» не входят.
+// Всё по валютам; в $ переводит вызывающий по курсу месяца.
+export function cashCheck({ accounts, movements, rentals, payments }, T) {
+  const cash = {};
+  for (const [c, v] of Object.entries(computeKassa((accounts || []).filter((a) => !a.opening_date || a.opening_date <= T), movements || [], T, T).byCurrency)) if (v.end) cash[c] = v.end;
+  const adv = {};
+  for (const a of advances(rentals || [], payments || [], T)) adv[a.currency] = (adv[a.currency] || 0) + a.advance;
+  const paidBy = {};
+  for (const p of payments || []) {
+    if ((p.kind || 'rental') !== 'rental' || p.paid_at > T) continue;
+    paidBy[p.rental_id] = (paidBy[p.rental_id] || 0) + Number(p.amount || 0);
+  }
+  const debts = {}; let debtCount = 0;
+  for (const r of rentals || []) {
+    if (r.deleted_at || r.status === 'cancelled' || r.status === 'reserved') continue;
+    const owed = earnedThrough(r, T) - Math.min(paidBy[r.id] || 0, Number(r.amount) || 0);
+    if (owed > 0) { debts[r.currency] = (debts[r.currency] || 0) + owed; debtCount += 1; }
+  }
+  const free = {};
+  for (const c of new Set([...Object.keys(cash), ...Object.keys(adv)])) {
+    const v = (cash[c] || 0) - (adv[c] || 0);
+    if (v) free[c] = v;
+  }
+  return { cash, adv, free, debts, debtCount };
+}
+
+// Сумма по валютам → $ по курсу месяца. { usd, missing:[валюты без курса] }
+export function sumUsd(o, rates, ym) {
+  let usd = 0; const missing = [];
+  for (const [c, v] of Object.entries(o || {})) {
+    if (!v) continue;
+    const x = c === 'USD' ? v : convert(rates, ym, v, c, 'USD');
+    if (x == null) missing.push(c); else usd += x;
+  }
+  return { usd: Math.round(usd), missing };
 }

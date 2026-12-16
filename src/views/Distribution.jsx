@@ -6,11 +6,12 @@
 // Телефон: карточки партнёров друг под другом, список выплат — карточками (table.m-cards), окно — на весь экран.
 import { useEffect, useMemo, useState } from 'react';
 import { rentals as rentalsApi, cars as carsApi, carExpenses as carExpApi, officeExpenses as offExpApi,
-  partners as partnersApi, installments as instApi, partnerPayouts, cashAccounts, fxRates } from '../lib/api.js';
+  partners as partnersApi, installments as instApi, partnerPayouts, cashAccounts, fxRates,
+  cashMovements, payments as paymentsApi } from '../lib/api.js';
 import { convert } from '../lib/fx.js';
 import FxModal from './FxModal.jsx';
 import { summary } from '../lib/reports.js';
-import { distribution, installmentSchedule, DISTRIBUTION_START, shiftYm, ymRange } from '../lib/partners.js';
+import { distribution, installmentSchedule, DISTRIBUTION_START, shiftYm, ymRange, cashCheck, sumUsd } from '../lib/partners.js';
 import { fmtMoney, fmtDate, toMinor } from '../lib/helpers.js';
 import { localToday } from '../lib/cash.js';
 import { usePerms } from '../lib/perms.js';
@@ -96,6 +97,37 @@ function PayoutModal({ kind, partner, partnersList, month, insts, cars, accounts
   );
 }
 
+// «Сверка с кассой»: почему прибыль ≠ деньги в кассе и хватает ли денег на выплату (16.12.2026).
+function CashCheck({ data, today, ym, remaining }) {
+  const c = cashCheck(data, today);
+  const cashU = sumUsd(c.cash, data.rates, ym), advU = sumUsd(c.adv, data.rates, ym), freeU = sumUsd(c.free, data.rates, ym), debtU = sumUsd(c.debts, data.rates, ym);
+  const noRate = [...new Set([...cashU.missing, ...advU.missing, ...freeU.missing, ...debtU.missing])];
+  const usd = (v) => fmtMoney(v, 'USD');
+  const approx = (u) => (u.missing.length ? null : <span className="muted"> ≈ {usd(u.usd)}</span>);
+  const enough = freeU.usd - remaining;
+  const hasAdv = Object.values(c.adv).some(Boolean);
+  return (
+    <section className="card dist-card dist-check">
+      <h3>Сверка с кассой · на {fmtDate(today)}</h3>
+      <div className="dist-line"><span>В кассе сейчас</span><span className="mono">{multi(c.cash)}{approx(cashU)}</span></div>
+      <div className="dist-line"><span>− Получено заранее <span className="muted">(оплачено клиентами за дни после {fmtDate(today)} — ещё не заработано)</span></span>
+        <span className="mono">{hasAdv ? <>{multi(c.adv, 'var(--warn)')}{approx(advU)}</> : <span className="muted">—</span>}</span></div>
+      <div className="dist-line total"><span>= Свободные деньги</span><span className="mono">{multi(c.free)}{approx(freeU)}</span></div>
+      <div className="dist-line"><span>Осталось выплатить партнёрам</span><span className="mono">{usd(remaining)}</span></div>
+      {noRate.length > 0
+        ? <div className="dist-warn">Нет курса за {mName(ym)} — не могу сравнить лиры/евро с долларами. Сверка по валютам выше.</div>
+        : <div className={`dist-verdict ${enough >= 0 ? 'ok' : 'bad'}`}>{enough >= 0
+          ? <>✓ Денег хватает. После всех выплат в кассе останется ≈ {usd(enough)}.</>
+          : <>✗ Не хватает ≈ {usd(-enough)}. Подождите оплат от клиентов{Object.keys(c.debts).length ? ' (долги ниже)' : ''} или выплатите часть — остаток перейдёт на следующий месяц.</>}</div>}
+      {c.debtCount > 0 && (
+        <div className="dist-line"><span>Долги клиентов <span className="muted">(заработано, ещё не оплачено · {c.debtCount} {c.debtCount === 1 ? 'аренда' : c.debtCount < 5 ? 'аренды' : 'аренд'}) — придут в кассу позже</span></span>
+          <span className="mono">{multi(c.debts)}{approx(debtU)}</span></div>
+      )}
+      <div className="dist-hint">Почему прибыль ≠ касса: в кассе лежат все деньги — остаток прошлых месяцев, оплаты вперёд, обмены валюты; прибыль — только то, что заработано по дням аренды за месяц минус расходы. Выплачивайте из «свободных денег»: деньги «получено заранее» принадлежат будущим дням аренды. В $ — по курсу {mName(ym)}.</div>
+    </section>
+  );
+}
+
 export default function Distribution() {
   const { role } = usePerms();
   const isAdmin = role === 'admin';
@@ -109,9 +141,10 @@ export default function Distribution() {
 
   const load = async () => {
     try {
-      const [rentals, cars, carExpenses, officeExpenses, partnersList, insts, payouts, accounts, rates] = await Promise.all([
-        rentalsApi.list(), carsApi.listAll(), carExpApi.listAll(), offExpApi.list(), partnersApi.list(), instApi.list(), partnerPayouts.list(), cashAccounts.list(), fxRates.list()]);
-      setData({ rentals, cars, carExpenses, officeExpenses, partnersList, insts, payouts, accounts, rates });
+      const [rentals, cars, carExpenses, officeExpenses, partnersList, insts, payouts, accounts, rates, movements, payments] = await Promise.all([
+        rentalsApi.list(), carsApi.listAll(), carExpApi.listAll(), offExpApi.list(), partnersApi.list(), instApi.list(), partnerPayouts.list(), cashAccounts.list(), fxRates.list(),
+        cashMovements.until(localToday()).catch(() => null), paymentsApi.listAll().catch(() => null)]);
+      setData({ rentals, cars, carExpenses, officeExpenses, partnersList, insts, payouts, accounts, rates, movements, payments });
     } catch (e) { setErr(String(e.message || e)); }
   };
   useEffect(() => { load(); }, []);
@@ -198,6 +231,8 @@ export default function Distribution() {
           </section>
         ))}
       </div>
+
+      {ym === curYm && data.movements && data.payments && <CashCheck data={data} today={today} ym={ym} remaining={dist.reduce((a, d) => a + Math.max(0, d.remaining), 0)} />}
 
       <section className="card dist-card">
         <h3>Выплаты за {MONTHS_FULL[Number(ym.slice(5)) - 1]}</h3>
